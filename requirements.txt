@@ -8,3 +8,5 @@ google-api-python-client
 requests
 tuyapy
 vieneu
+colorama
+gevent gevent-websocket

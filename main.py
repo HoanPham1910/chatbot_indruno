@@ -105,7 +105,10 @@ def health_check():
 
 @app.post("/ask")
 def ask():
+    print(">>> RAW BODY:", request.data) 
+    print(">>> CONTENT-TYPE:", request.content_type)
     data = request.get_json(silent=True) or {}
+    print(">>> PARSED JSON:", data)   
     question = (data.get("question") or "").strip()
     tts = data.get("tts", True)
 
@@ -175,11 +178,7 @@ def ask():
 
 @app.get("/audio/chunk/<int:index>")
 def get_chunk_by_index(index: int):
-    """
-    Client fetch tuần tự: /audio/chunk/1, /audio/chunk/2, ..., /audio/chunk/N
-    Trả về WAV bytes của chunk đó, sau đó xóa khỏi RAM.
-    204 nếu timeout (chunk bị lỗi render).
-    """
+
     wav = get_chunk(index, timeout=30.0)
 
     if wav is None:
@@ -224,53 +223,44 @@ def get_audio_wav():
     )
 
 
-@app.get("/reminders")
-def get_reminders():
-    with _reminder_lock:
-        reminders = list(_pending_reminders)
-        _pending_reminders.clear()
+# @app.get("/reminders")
+# def get_reminders():
+#     with _reminder_lock:
+#         reminders = list(_pending_reminders)
+#         _pending_reminders.clear()
 
-    return jsonify({"reminders": reminders})
-
-
-def reminder_loop():
-    print(f"Reminder loop interval={REMINDER_CHECK_INTERVAL}s")
-
-    while True:
-        try:
-            for event in get_upcoming_reminders():
-                eid = event.get("id")
-                title = event.get("summary", "(Không có tiêu đề)")
-                start = event["start"].get("dateTime") or event["start"].get("date")
-
-                if eid not in _reminded:
-                    _reminded.add(eid)
-                    msg = f"Sắp có: {title} lúc {start}"
-
-                    print(msg)
-
-                    with _reminder_lock:
-                        _pending_reminders.append(msg)
-
-        except Exception as e:
-            print(e)
-
-        time.sleep(REMINDER_CHECK_INTERVAL)
+#     return jsonify({"reminders": reminders})
 
 
-def _preload_tts():
-    try:
-        from Model_expander.TTS_chunk import _get_tts
-        print("[APP] pre-loading TTS model...")
-        _get_tts()
-        print("[APP] TTS model ready ✅")
-    except Exception as e:
-        print(f"[APP] TTS preload error: {e}")
+# def reminder_loop():
+#     print(f"Reminder loop interval={REMINDER_CHECK_INTERVAL}s")
+
+#     while True:
+#         try:
+#             for event in get_upcoming_reminders():
+#                 eid = event.get("id")
+#                 title = event.get("summary", "(Không có tiêu đề)")
+#                 start = event["start"].get("dateTime") or event["start"].get("date")
+
+#                 if eid not in _reminded:
+#                     _reminded.add(eid)
+#                     msg = f"Sắp có: {title} lúc {start}"
+
+#                     print(msg)
+
+#                     with _reminder_lock:
+#                         _pending_reminders.append(msg)
+
+#         except Exception as e:
+#             print(e)
+
+#         time.sleep(REMINDER_CHECK_INTERVAL)
+
+
 
 
 if __name__ == "__main__":
     threading.Thread(target=reminder_loop, daemon=True).start()
-    threading.Thread(target=_preload_tts, daemon=True).start()
     app.run(
         host=HTTP_HOST,
         port=HTTP_PORT,
