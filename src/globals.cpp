@@ -1,0 +1,19 @@
+#include "globals.h"
+
+uint8_t*      s_mic_buf       = NULL;
+uint8_t*      s_wav_buff      = NULL;
+OpusDecoder*  s_opus_dec      = NULL;
+int16_t       s_pcm_out[OPUS_FRAME_SIZE * 2];
+uint8_t       s_opus_frame_buf[OPUS_MAX_FRAME_BYTES];
+
+StreamBufferHandle_t s_streambuf_record = NULL;
+StreamBufferHandle_t s_streambuf_audio  = NULL;
+EventGroupHandle_t   EventGroupI2S      = NULL;
+WebSocketsClient     wsAudio;
+
+volatile bool wsAudioDone   = false;
+volatile bool wsAudioActive = false;
+volatile bool mute_mic      = false;
+
+char wsSessionPath[128] = "/audio/ws/none";
+portMUX_TYPE wsPathMux = portMUX_INITIALIZER_UNLOCKED;
