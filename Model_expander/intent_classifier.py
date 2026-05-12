@@ -1,11 +1,58 @@
 import re
 
+
+def normalize_text(text: str):
+
+    text = text.lower().strip()
+
+    replace_map = {
+        # speech lỗi
+        "tô đèn": "đèn",
+        "cái đèn": "đèn",
+
+        # polite words
+        "giùm": "",
+        "giúp": "",
+        "dùm": "",
+        "hộ": "",
+        "cho tôi": "",
+        "cho em": "",
+        "giúp tôi": "",
+
+        # number words
+        "một": "1",
+        "hai": "2",
+        "ba": "3",
+        "bốn": "4",
+        "năm": "5",
+        "sáu": "6",
+        "bảy": "7",
+        "tám": "8",
+        "chín": "9",
+        "mười": "10",
+        "hai mươi": "20",
+        "ba ba" : "33",
+        "ba mươi": "30",
+        "bốn mươi": "40",
+        "năm mươi": "50",
+        "sáu mươi": "60",
+        "bảy mươi": "70",
+    }
+
+    # replace dài trước (tránh bốn -> 4 phá bốn mươi)
+    for k in sorted(replace_map, key=len, reverse=True):
+        text = text.replace(k, replace_map[k])
+
+    return text
 # ── Light control patterns ─────────────────────────────────────────────────
 LIGHT_PATTERNS = [
-    r"\b(bật|tắt|mở|đóng)\s*(đèn|đèn điện|đèn phòng|bóng đèn)",
-    r"\b(turn\s*(on|off)|switch\s*(on|off))\s*(light|lamp|bulb)",
-    r"\bđèn\b.*(bật|tắt|mở)",
-    r"(bật|tắt).*(đèn)",
+    # "mở/bật/tắt ... đèn" – cho phép có từ xen giữa (vd: "mở dùm tôi đèn 35")
+    r"\b(bọt|bọc|bật|tắc|tắt|mở|đóng|giúp|dùm|hộ)\b.{0,20}\b(đèn|đỉnh|đầy|đề|để|điện|đèn điện|đèn phòng|bóng đèn)\b",
+    # "đèn ... bật/tắt/mở" – thứ tự ngược
+    r"\b(đèn|đèn điện|đèn phòng|bóng đèn)\b.{0,20}\b(bật|tắt|mở|đóng)\b",
+    # English
+    r"\b(turn\s*(on|off)|switch\s*(on|off))\s*(light|lamp|bulb)\b",
+    r"\b(light|lamp|bulb).*(turn|switch).*(on|off)\b",
 ]
 
 # ── Calendar creation patterns ─────────────────────────────────────────────
@@ -37,10 +84,14 @@ def classify_intent(text: str) -> str:
     return "giao_tiep"
 
 
-def parse_light_command(text: str) -> bool:
-    lower = text.lower()
-    off_words = ["tắt", "turn off", "switch off", "off", "đóng"]
-    for w in off_words:
-        if w in lower:
-            return False
-    return True  
+def parse_light_command(text):
+
+    t = normalize_text(text)
+
+    if re.search(r"\b(bật|mở|on)\b", t):
+        return True
+
+    if re.search(r"\b(tắt|đóng|off)\b", t):
+        return False
+
+    return None

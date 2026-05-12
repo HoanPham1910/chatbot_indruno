@@ -1,20 +1,24 @@
 import threading
 import time
 import datetime
+import pdfplumber
 import re
-from flask import Flask, request, jsonify, redirect, session
+from flask import Flask, request, jsonify, redirect, session, render_template
 from flask_sock import Sock
 from google_auth_oauthlib.flow import Flow
 import uuid
-from Model_expander.intent_classifier import classify_intent, parse_light_command
+from Model_expander.intent_classifier import classify_intent, parse_light_command, normalize_text
 from Model_expander.llm import GroqLLM
 from Model_expander.TTS_socket import start_render_async, get_chunk as get_chunk_for_session
-from Service.on_off_light import TuyaController
+from Service.on_off_light import (
+    TuyaController,
+    switch_device, switch_multiple, switch_all, DEVICES,
+)
 from Service.calendar_service import (
     get_events, format_events, get_upcoming_reminders, get_today_info,
     create_event, format_event_confirm,
 )
-from Service.google_auth import load_user_token, save_user_token, list_user_ids, creds_to_dict
+from Service.google_auth import load_user_token, list_user_ids, creds_to_dict
 from config.config import REMINDER_CHECK_INTERVAL, HTTP_HOST, HTTP_PORT, REMINDER_STAGES
 import pytz
 import struct
@@ -23,6 +27,19 @@ import queue
 from config.logger import log_http, log_ws, log_ask, log_bot, \
                           log_tuya, log_reminder, log_error,   \
                           log_filter, log_calendar, log_event
+from werkzeug.utils import secure_filename
+from Model_expander.database import (
+    save_login_to_db,
+    claim_device_key,
+    is_device_key_used,
+    DeviceKeyAlreadyUsed,
+    release_device_key,
+    check_device_key_valid_for_login,
+    get_device_key_by_gmail,
+)
+
+
+
 TIMEZONE = pytz.timezone("Asia/Ho_Chi_Minh")
 
 # ── App setup ──────────────────────────────────────────────────────────────
@@ -33,8 +50,14 @@ bot  = GroqLLM()
 tuya = TuyaController()
 sock = Sock(app)
 os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
-SCOPES = ["https://www.googleapis.com/auth/calendar"]
-
+SCOPES = [
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "openid",
+]
+UPLOAD_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "uploads")
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 # ── State ──────────────────────────────────────────────────────────────────
 _reminded      = {}
 _reminder_lock = threading.Lock()
@@ -52,6 +75,7 @@ _last_stream_time = 0.0
 _reminder_audio_ready = False
 _reminder_audio_lock  = threading.Lock()
 _reminder_session_id  = None
+_reminder_audio_queue = {}
 
 _ws_clients      = set()
 _ws_clients_lock = threading.Lock()
@@ -69,6 +93,14 @@ CONFIRM_YES = {"có", "đúng", "ừ", "ok", "được", "yes", "bật đi", "t�
 CONFIRM_NO  = {"không", "thôi", "no", "hủy", "cancel", "không cần"}
 FRAME_SIZE  = 4096
 
+def extract_text_from_pdf(path: str) -> str:
+    pages = []
+    with pdfplumber.open(path) as pdf:
+        for page in pdf.pages:
+            text = page.extract_text()
+            if text:
+                pages.append(text)
+    return "\n".join(pages)
 
 @app.before_request
 def log_http_request():
@@ -76,7 +108,32 @@ def log_http_request():
     path = request.path
     log_http(f"[HTTP] {ip} -> {path}")
 
+# ── Light device number parser ─────────────────────────────────────────────
+def _parse_device_numbers(text: str) -> list[int] | None:
+    raw_numbers = re.findall(r"\b(\d+)\b", text)
 
+    results = []
+
+    for num_str in raw_numbers:
+        num = int(num_str)
+
+        # nếu tồn tại device thật
+        if num in DEVICES:
+            results.append(num)
+            continue
+
+        # nếu KHÔNG tồn tại → tách digit
+        if len(num_str) > 1:
+            digits = [int(d) for d in num_str]
+            valid_digits = [d for d in digits if d in DEVICES]
+
+            if valid_digits:
+                results.extend(valid_digits)
+
+    # remove duplicate + sort
+    results = sorted(set(results))
+
+    return results if results else None
 # ── Calendar read helpers ──────────────────────────────────────────────────
 def _detect_calendar_intent(text: str) -> dict:
     t         = text.lower()
@@ -223,10 +280,43 @@ def audio_ws(ws, session_id):
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────
-@app.get("/")
-def health_check():
-    return jsonify({"status": "ok", "message": "UTE Chatbot đang chạy"})
 
+@app.get("/")
+def security_page():
+    return render_template("device_key.html")
+
+
+@app.post("/")
+def security_submit():
+    device_key = request.form.get("device_key", "").strip().upper()
+
+    # 1. Kiểm tra key có tồn tại và claimed = yes không
+    result = check_device_key_valid_for_login(device_key)
+
+    if not result["ok"]:
+        return render_template(
+            "device_key.html",
+            error=result["message"],
+            device_key=device_key
+        )
+
+    # 2. Kiểm tra key đã gắn với Gmail khác trong user_ai chưa
+    if is_device_key_used(device_key):
+        return render_template(
+            "device_key.html",
+            error="Device Key này đã được sử dụng bởi tài khoản khác. Vui lòng nhập key khác.",
+            device_key=device_key
+        )
+
+    # 3. Key hợp lệ thì cho qua login Google
+    session["pending_device_key"] = device_key
+
+    print("DEVICE KEY:", device_key)
+
+    return render_template("login.html")
+@app.get("/app")
+def app_page():
+    return render_template("app.html")
 
 @app.post("/ask")
 def ask():
@@ -260,7 +350,7 @@ def ask():
     if q_clean in BLOCK_EXACT:
         return jsonify({"ignore": True})
 
-    BLOCK_KEYWORDS = {"subscribe", "đăng ký", "theo dõi", "ghiền mì gõ"}
+    BLOCK_KEYWORDS = {"subscribe", "đăng ký", "theo dõi", "ghiền mì gõ", "Hãy kể cho bác nghe kênh lalaschool Để không bỏ lỡ những video hấp dẫn"}
     if any(k in q_clean for k in BLOCK_KEYWORDS):
         return jsonify({"ignore": True})
 
@@ -335,18 +425,61 @@ def ask():
             with _light_lock:
                 _pending_light.clear()
             try:
-                tuya.switch(pending["turn_on"])
-                answer = f"Đã {'bật' if pending['turn_on'] else 'tắt'} đèn rồi nhé!"
+                turn_on  = pending["turn_on"]
+                devices = pending.get("devices")
+
+                if not devices:
+                    with _light_lock:
+                        _pending_light.clear()
+                    return _make_response(
+                        "Mình chưa rõ bạn muốn điều khiển đèn nào.",
+                        tts,
+                        device_id
+                    ) 
+
+                if devices is None:
+                    switch_all(tuya, turn_on)
+                    target = "tất cả đèn"
+                elif len(devices) == 1:
+
+                    result = switch_device(tuya, devices[0], turn_on)
+
+                    if result == "offline":
+                        answer = (
+                            "Hiện tại đèn đang bị mất tín hiệu, "
+                            "xin vui lòng bạn chờ trong giây lát hoặc sang vị trí khác ngồi nha."
+                        )
+                    else:
+                        target = f"đèn số {devices[0]}"
+                        answer = f"Đã {'bật' if turn_on else 'tắt'} {target} rồi nhé!"
+                else:
+                    switch_multiple(tuya, devices, turn_on)
+                    target = f"đèn số {', '.join(map(str, devices))}"
+
+                answer = f"Đã {'bật' if turn_on else 'tắt'} {target} rồi nhé!"
             except Exception as e:
                 log_error(f"[TUYA ERROR] {e}")
                 answer = "Không kết nối được thiết bị."
+
         elif any(w in t for w in CONFIRM_NO):
             with _light_lock:
                 _pending_light.clear()
             answer = "Mình đã hủy thao tác."
+
         else:
-            state  = "bật" if pending["turn_on"] else "tắt"
-            answer = f"Bạn có muốn {state} đèn không?"
+            turn_on  = pending["turn_on"]
+            devices  = pending.get("devices")
+            if devices is None:
+                return _make_response(
+                    "Bạn muốn bật đèn số mấy?",
+                    tts
+                )
+            elif len(devices) == 1:
+                target = f"đèn số {devices[0]}"
+            else:
+                target = f"đèn số {', '.join(map(str, devices))}"
+            answer = f"Bạn có muốn {'bật' if turn_on else 'tắt'} {target} không?"
+
         return _make_response(answer, tts)
 
     # ── 7. INTENT ROUTING ─────────────────────────────────────────────────
@@ -354,12 +487,37 @@ def ask():
 
     # ── 7a. Light control ─────────────────────────────────────────────────
     if intent_label == "on_off_den":
-        turn_on = parse_light_command(question)
-        with _light_lock:
-            _pending_light["turn_on"] = turn_on
-        answer = f"Bạn có muốn {'bật' if turn_on else 'tắt'} đèn không?"
-        return _make_response(answer, tts)
 
+
+        turn_on      = parse_light_command(question)
+        normalized_q = normalize_text(question)
+        devices      = _parse_device_numbers(normalized_q)
+
+     
+        if devices is None:
+            # Kiểm tra có số trong câu không
+            raw_numbers = re.findall(r"\b(\d+)\b", normalized_q)
+            if raw_numbers:
+                # Có số nhưng không tồn tại trong hệ thống
+                answer = f"Đèn số {', '.join(raw_numbers)} không tồn tại trong hệ thống. Các đèn hiện có từ số {min(DEVICES)} đến {max(DEVICES)}."
+            else:
+                answer = "Bạn muốn bật đèn số mấy?"
+            return _make_response(answer, tts, device_id)
+
+        with _light_lock:
+            _pending_light.clear()
+            _pending_light.update({
+                "turn_on": turn_on,
+                "devices": devices
+            })
+
+        if len(devices) == 1:
+            target = f"đèn số {devices[0]}"
+        else:
+            target = f"đèn số {', '.join(map(str, devices))}"
+
+        answer = f"Bạn có muốn {'bật' if turn_on else 'tắt'} {target} không?"
+        return _make_response(answer, tts, device_id)
     # ── 7b. Create calendar event  ←── NEW BRANCH ─────────────────────────
     if intent_label == "tao_lich":
         event_data = bot.parse_event(question, get_today_info())
@@ -422,23 +580,219 @@ def get_reminders():
 
 @app.get("/reminder/check")
 def reminder_check():
-    global _reminder_audio_ready, _reminder_session_id
-    with _reminder_audio_lock:
-        ready      = _reminder_audio_ready
-        session_id = _reminder_session_id
-        _reminder_audio_ready = False
-        _reminder_session_id  = None
+    device_id = (
+        request.args.get("device_id")
+        or request.args.get("device_key")
+        or request.headers.get("x-device-id")
+        or request.headers.get("x-device-key")
+        or ""
+    ).strip().upper()
 
-    if ready and session_id:
+    if not device_id:
         return jsonify({
-            "has_audio":    True,
-            "session_id":   session_id,
-            "ws_url":       f"/audio/ws/{session_id}",
-            "total_chunks": _audio_sessions.get(session_id, 0),
+            "has_audio": False,
+            "message": "missing device_id"
         })
-    return jsonify({"has_audio": False})
+
+    with _reminder_audio_lock:
+        queue = _reminder_audio_queue.get(device_id, [])
+
+        if not queue:
+            return jsonify({
+                "has_audio": False
+            })
+
+        item = queue.pop(0)
+
+        if not queue:
+            _reminder_audio_queue.pop(device_id, None)
+
+    session_id = item["session_id"]
+
+    return jsonify({
+        "has_audio": True,
+        "session_id": session_id,
+        "ws_url": f"/audio/ws/{session_id}?device_id={device_id}",
+        "total_chunks": item["total_chunks"],
+        "message": item.get("message", "")
+    })
 
 
+def _user_folder(user_id: str) -> str:
+    """Tạo folder riêng cho từng user."""
+    # Dùng email làm tên folder, thay @ và . cho an toàn
+    safe_id = user_id.replace("@", "_at_").replace(".", "_")
+    folder  = os.path.join(UPLOAD_FOLDER, safe_id)
+    os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+@app.post("/api/upload")
+def api_upload():
+    files   = request.files.getlist("files")
+    user_id = request.headers.get("x-user-email", session.get("user_id", "default"))
+
+    if not files:
+        return jsonify({"success": False, "message": "Không có file"}), 400
+
+    user_folder = _user_folder(user_id)   # ← folder riêng
+    all_created, all_failed = [], []
+
+    for file in files:
+        filename  = secure_filename(file.filename)
+        save_path = os.path.join(user_folder, filename)   # ← lưu vào folder user
+        file.save(save_path)
+
+        try:
+            raw_text = extract_text_from_pdf(save_path)
+        except Exception as e:
+            all_failed.append({"file": filename, "reason": str(e)})
+            continue
+
+        if not raw_text.strip():
+            all_failed.append({"file": filename, "reason": "File trống"})
+            continue
+
+        try:
+            events = bot.parse_events_from_text(raw_text, get_today_info())
+        except Exception as e:
+            all_failed.append({"file": filename, "reason": f"Parse lỗi: {e}"})
+            continue
+
+        for ev in events:
+            try:
+                for date_str in ev["dates"]:
+                    naive = datetime.datetime.strptime(
+                        f"{date_str} {ev['time']}", "%Y-%m-%d %H:%M"
+                    )
+                    start = TIMEZONE.localize(naive)
+                    end   = start + datetime.timedelta(minutes=ev["duration_minutes"])
+                    create_event(user_id, summary=ev["title"], start_dt=start, end_dt=end)
+                    all_created.append({
+                        "title": ev["title"],
+                        "date":  date_str,
+                        "time":  ev["time"],
+                    })
+            except Exception as e:
+                log_error(f"[UPLOAD AUTO] {ev.get('title')}: {e}")
+                all_failed.append({"file": filename, "reason": ev.get("title", "?")})
+
+    return jsonify({"success": True, "created": len(all_created),
+                    "failed": len(all_failed), "events": all_created})
+
+
+@app.get("/api/files")
+def api_files():
+    user_id     = request.headers.get("x-user-email", session.get("user_id", "default"))
+    user_folder = _user_folder(user_id)   # ← chỉ đọc folder của user này
+
+    files = []
+    for fname in os.listdir(user_folder):
+        path = os.path.join(user_folder, fname)
+        if os.path.isfile(path):
+            files.append({
+                "filename":     fname,
+                "originalName": fname,
+                "size":         os.path.getsize(path),
+                "uploadedAt":   os.path.getmtime(path) * 1000,
+            })
+    return jsonify({"success": True, "files": files})
+
+
+@app.delete("/api/files/<filename>")
+def api_delete_file(filename):
+    user_id     = request.headers.get("x-user-email", session.get("user_id", "default"))
+    user_folder = _user_folder(user_id)   # ← chỉ xóa trong folder của user này
+    path        = os.path.join(user_folder, secure_filename(filename))
+    if os.path.exists(path):
+        os.remove(path)
+    return jsonify({"success": True})
+
+@app.post("/api/ocr-preview")
+def api_ocr_preview():
+    file = request.files.get("file")
+    if not file:
+        return jsonify({"success": False, "message": "Không có file"}), 400
+
+    filename  = secure_filename(file.filename)
+    save_path = os.path.join(UPLOAD_FOLDER, filename)
+    file.save(save_path)
+
+    # Đọc text từ PDF
+    raw_text = extract_text_from_pdf(save_path)
+    if not raw_text.strip():
+        return jsonify({"success": False, "message": "Không đọc được nội dung"}), 422
+
+    # LLM parse ra list events
+    events = bot.parse_events_from_text(raw_text, get_today_info())
+
+    return jsonify({"success": True, "events": events})
+
+
+@app.post("/api/ocr-confirm")
+def api_ocr_confirm():
+    data    = request.get_json(silent=True) or {}
+    user_id = data.get("user_id", "default")
+    events  = data.get("events", [])
+
+    created, failed = [], []
+
+    for ev in events:
+        try:
+            for date_str in ev["dates"]:
+                naive = datetime.datetime.strptime(
+                    f"{date_str} {ev['time']}", "%Y-%m-%d %H:%M"
+                )
+                start = TIMEZONE.localize(naive)
+                end   = start + datetime.timedelta(minutes=ev["duration_minutes"])
+                create_event(user_id, summary=ev["title"], start_dt=start, end_dt=end)
+                created.append(ev["title"])
+        except Exception as e:
+            log_error(f"[OCR CONFIRM] {ev.get('title')}: {e}")
+            failed.append(ev.get("title", "?"))
+
+    return jsonify({"success": True, "created": len(created), "failed": failed})
+
+@app.get("/device/key/claim")
+def api_claim_device_key():
+    key = claim_device_key()
+
+    if not key:
+        return jsonify({
+            "success": False,
+            "message": "No device key available"
+        }), 404
+
+    return jsonify({
+        "success": True,
+        "device_key": key
+    })
+
+@app.post("/device/key/release")
+def api_release_device_key():
+    data = request.get_json(silent=True) or {}
+
+    device_key = (data.get("device_key") or "").strip().upper()
+
+    if not device_key:
+        return jsonify({
+            "success": False,
+            "message": "Missing device_key"
+        }), 400
+
+    ok = release_device_key(device_key)
+
+    if not ok:
+        return jsonify({
+            "success": False,
+            "message": "Device key not found"
+        }), 404
+
+    return jsonify({
+        "success": True,
+        "message": "Device key released",
+        "device_key": device_key
+    })
 # ── OAuth ──────────────────────────────────────────────────────────────────
 @app.route("/login")
 def login():
@@ -475,46 +829,115 @@ def oauth2callback():
     from urllib.parse import urlparse, urlunparse
     parsed = urlparse(request.url)
     correct_url = urlunparse((
-        "https",
-        "untapped-oxidation-expend.ngrok-free.dev",
+        "https", "untapped-oxidation-expend.ngrok-free.dev",
         parsed.path, parsed.params, parsed.query, parsed.fragment,
     ))
     flow.fetch_token(authorization_response=correct_url)
     creds = flow.credentials
-    save_user_token(user_id, creds_to_dict(creds))
-    return f"Google Calendar connected for user <b>{user_id}</b>"
 
+    # Lấy thông tin user từ Google
+    import requests as req
+    userinfo = req.get(
+        "https://www.googleapis.com/oauth2/v3/userinfo",
+        headers={"Authorization": f"Bearer {creds.token}"}
+    ).json()
 
+    email = userinfo.get("email", "default")
+
+    device_key = session.get("pending_device_key")
+
+    try:
+        save_login_to_db(
+            email=email,
+            token_json=creds_to_dict(creds),
+            device_key=device_key,
+        )
+
+    except DeviceKeyAlreadyUsed:
+        session.pop("pending_device_key", None)
+
+        return render_template(
+            "device_key.html",
+            error="Device Key này đã được sử dụng bởi tài khoản khác. Vui lòng nhập Device Key mới.",
+            device_key=device_key
+        )
+
+    session["user_id"]      = email               # ← session lưu email
+    session["user_name"]    = userinfo.get("name", email)
+    session["user_email"]   = email
+    session["user_picture"] = userinfo.get("picture", "")
+
+    return redirect("/app") 
+
+@app.get("/api/me")
+def api_me():
+    user_id = session.get("user_id")
+    if not user_id:
+        return jsonify({"logged_in": False})
+    return jsonify({
+        "logged_in": True,
+        "user_id":   user_id,
+        "name":      session.get("user_name", user_id),
+        "email":     session.get("user_email", ""),
+        "picture":   session.get("user_picture", ""),
+    })
+
+@app.get("/logout")
+def logout():
+    session.clear()
+    return redirect("/")
 # ── Reminder background loop ───────────────────────────────────────────────
 def _reminder_loop():
     log_reminder(f"[REMINDER] Loop started — interval={REMINDER_CHECK_INTERVAL}s")
+
     while True:
         for uid in list_user_ids():
             try:
+                device_key = get_device_key_by_gmail(uid)
+
+                if not device_key:
+                    log_reminder(f"[REMINDER] user={uid} has no device_key, skip")
+                    continue
+
                 for minutes_before, template in REMINDER_STAGES:
                     for event in get_upcoming_reminders(uid, minutes_before=minutes_before):
-                        eid   = event.get("id")
+                        eid = event.get("id")
                         title = event.get("summary", "(Không có tiêu đề)")
 
-                        already = _reminded.get(eid, set())
-                        if minutes_before in already:
-                            continue
+                        reminder_key = f"{uid}:{eid}:{minutes_before}"
 
-                        raw_msg    = template.format(title=title)
+                        with _reminder_lock:
+                            if reminder_key in _reminded:
+                                continue
+
+                            _reminded[reminder_key] = True
+
+                        raw_msg = template.format(title=title)
+
                         session_id = str(uuid.uuid4())
-                        total      = start_render_async(raw_msg, session_id)
+
+                        total = start_render_async(raw_msg, session_id)
 
                         with _audio_sessions_lock:
                             _audio_sessions[session_id] = total
 
-                        global _reminder_audio_ready, _reminder_session_id
                         with _reminder_audio_lock:
-                            _reminder_audio_ready = True
-                            _reminder_session_id  = session_id
+                            if device_key not in _reminder_audio_queue:
+                                _reminder_audio_queue[device_key] = []
 
-                        already.add(minutes_before)
-                        _reminded[eid] = already
-                        log_reminder(f"[REMINDER] user={uid} | -{minutes_before}m | {raw_msg}")
+                            _reminder_audio_queue[device_key].append({
+                                "session_id": session_id,
+                                "total_chunks": total,
+                                "message": raw_msg,
+                                "user_id": uid,
+                                "event_id": eid,
+                                "minutes_before": minutes_before,
+                            })
+
+                        log_reminder(
+                            f"[REMINDER] user={uid} device={device_key} | "
+                            f"-{minutes_before}m | {raw_msg}"
+                        )
 
             except Exception as e:
                 log_reminder(f"[REMINDER] user={uid} error: {e}")

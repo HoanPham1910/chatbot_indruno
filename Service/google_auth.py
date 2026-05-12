@@ -1,32 +1,51 @@
 import json
-import os
+import psycopg2
 from google.oauth2.credentials import Credentials
 
-TOKEN_DIR = "tokens"
 
-
-def _path(user_id: str) -> str:
-    os.makedirs(TOKEN_DIR, exist_ok=True)
-    return os.path.join(TOKEN_DIR, f"{user_id}.json")
+def get_conn():
+    return psycopg2.connect(
+        host="127.0.0.1",
+        port=5432,
+        database="chatbot_db",
+        user="chatbot_user",
+        password="Indruino123"
+    )
 
 
 def load_user_token(user_id: str) -> dict | None:
-    p = _path(user_id)
-    if not os.path.exists(p):
-        return None
-    with open(p) as f:
-        return json.load(f)
+    conn = get_conn()
+    cursor = conn.cursor()
 
+    cursor.execute("""
+        SELECT gmail_token
+        FROM user_ai
+        WHERE gmail = %s
+    """, (user_id,))
 
-def save_user_token(user_id: str, token_data: dict) -> None:
-    with open(_path(user_id), "w") as f:
-        json.dump(token_data, f, indent=2)
+    row = cursor.fetchone()
+
+    cursor.close()
+    conn.close()
+
+    if row:
+        return row[0]
+
+    return None
 
 
 def list_user_ids() -> list[str]:
-    if not os.path.isdir(TOKEN_DIR):
-        return []
-    return [fn[:-5] for fn in os.listdir(TOKEN_DIR) if fn.endswith(".json")]
+    conn = get_conn()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT gmail FROM user_ai")
+
+    rows = cursor.fetchall()
+
+    cursor.close()
+    conn.close()
+
+    return [r[0] for r in rows]
 
 
 def creds_to_dict(creds: Credentials) -> dict:

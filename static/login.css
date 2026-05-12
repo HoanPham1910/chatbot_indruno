@@ -1,0 +1,111 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  --primary: #4F6CFF;
+  --border: #e2e6f0;
+  --bg: #f4f6fb;
+  --text: #1a1d2e;
+  --text-muted: #6b7280;
+}
+
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+.screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.login-screen {
+  background: linear-gradient(
+    135deg,
+    #eef1ff 0%,
+    #f4f6fb 60%,
+    #e8f5e9 100%
+  );
+}
+
+.login-card {
+  background: #fff;
+  border-radius: 24px;
+  padding: 48px 40px 40px;
+  width: 360px;
+  text-align: center;
+  box-shadow: 0 8px 40px rgba(79,108,255,.13);
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.logo-ring {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: #eef1ff;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  margin-bottom: 4px;
+}
+
+.login-card h1 {
+  font-size: 1.6rem;
+  font-weight: 700;
+}
+
+.subtitle {
+  font-size: .9rem;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.google-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+
+  width: 100%;
+
+  background: #fff;
+  border: 1.5px solid var(--border);
+
+  border-radius: 10px;
+
+  padding: 12px 24px;
+
+  font-size: .95rem;
+  font-weight: 600;
+
+  text-decoration: none;
+  color: var(--text);
+
+  transition: .2s;
+}
+
+.google-btn:hover {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(79,108,255,.12);
+}
+
+.hint {
+  font-size: .8rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}

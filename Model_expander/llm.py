@@ -245,6 +245,62 @@ class GroqLLM:
             print(f"[parse_event] Failed: {e} | raw={raw!r}")
             return None
 
+
+
     # -----------------------------------------------------
+    # PARSE EVENTS FROM RAW TEXT (PDF/Excel/Word)
+    # -----------------------------------------------------
+    def parse_events_from_text(self, raw_text: str, today_info: str) -> list[dict]:
+        prompt = f"""Bạn là trợ lý trích xuất lịch công tác.
+
+    Ngữ cảnh thời gian: {today_info}
+
+    Nội dung lịch công tác:
+    ---
+    {raw_text[:4000]}
+    ---
+
+    Trích xuất TẤT CẢ sự kiện, trả về JSON array:
+    [
+    {{
+        "title": "tên sự kiện",
+        "dates": ["YYYY-MM-DD"],
+        "time": "HH:MM",
+        "duration_minutes": 60
+    }}
+    ]
+
+    Quy tắc:
+    - Chuyển "09/3" thành "2026-03-09", "14h00" thành "14:00"
+    - Không có giờ thì dùng "08:00", không có thời lượng thì dùng 60
+    - Chỉ trả về JSON array thuần túy, không giải thích
+    """
+
+        messages = [
+            {"role": "system", "content": _EXTRACT_SYSTEM},
+            {"role": "user",   "content": prompt},
+        ]
+
+        try:
+            response = self.client.chat.completions.create(
+                model=GROQ_MODEL,
+                messages=messages,
+                temperature=0.1,
+                max_tokens=4096,
+            )
+            raw = response.choices[0].message.content.strip()
+        except Exception as e:
+            print(f"[parse_events_from_text] API error: {e}")
+            return []
+
+        try:
+            raw = re.sub(r"```(?:json)?|```", "", raw).strip()
+            match = re.search(r"\[.*\]", raw, re.DOTALL)
+            return json.loads(match.group()) if match else []
+        except Exception as e:
+            print(f"[parse_events_from_text] Failed: {e} | raw={raw!r}")
+            return []
+
+        # -----------------------------------------------------
     def reset_memory(self):
         self._history.clear()

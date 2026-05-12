@@ -4,7 +4,7 @@ import re
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
-from Service.google_auth import load_user_token, save_user_token, creds_to_dict
+from Service.google_auth import load_user_token
 from config.config import (
     GOOGLE_CREDENTIALS_FILE, GOOGLE_TOKEN_FILE,
     GOOGLE_CALENDAR_ID, REMINDER_MINUTES_BEFORE, REMINDER_CHECK_INTERVAL
@@ -132,9 +132,11 @@ def _get_service(user_id: str):
     if not token:
         from Service.google_auth import list_user_ids
         all_users = list_user_ids()
+
         if all_users:
-            print(f"[CALENDAR] user_id='{user_id}' không có token, fallback → '{all_users[0]}'")
+            print(f"[CALENDAR] fallback → '{all_users[0]}'")
             token = load_user_token(all_users[0])
+
         if not token:
             raise Exception("Chưa có user nào connect Google Calendar")
 
@@ -142,7 +144,6 @@ def _get_service(user_id: str):
 
     if creds.expired and creds.refresh_token:
         creds.refresh(Request())
-        save_user_token(user_id, creds_to_dict(creds))
 
     return build("calendar", "v3", credentials=creds)
 
