@@ -95,3 +95,37 @@ def parse_light_command(text):
         return False
 
     return None
+def is_calendar_create_intent(text: str) -> bool:
+    return classify_intent(text) == "tao_lich"
+
+def is_calendar_query_intent(text: str) -> bool:
+    t = text.lower().strip()
+
+    keywords = [
+        "lịch",
+        "sự kiện",
+        "đặt lịch",
+        "lệch",
+        "lực",
+        "có gì",
+        "làm gì",
+        "kế hoạch",
+        "họp",
+        "meeting",
+        "deadline",
+        "nhắc",
+        "schedule",
+        "hôm nay",
+        "ngày mai",
+        "tuần này",
+        "tuần sau",
+        "tuần tới",
+        "next week",
+        "tomorrow",
+    ]
+
+    return any(k in t for k in keywords)
+
+
+def need_calendar_user(text: str) -> bool:
+    return is_calendar_create_intent(text) or is_calendar_query_intent(text)

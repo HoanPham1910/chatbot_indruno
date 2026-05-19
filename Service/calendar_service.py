@@ -130,15 +130,7 @@ def _get_service(user_id: str):
     token = load_user_token(user_id)
 
     if not token:
-        from Service.google_auth import list_user_ids
-        all_users = list_user_ids()
-
-        if all_users:
-            print(f"[CALENDAR] fallback → '{all_users[0]}'")
-            token = load_user_token(all_users[0])
-
-        if not token:
-            raise Exception("Chưa có user nào connect Google Calendar")
+        raise Exception(f"Không tìm thấy Google token cho user_id={user_id}")
 
     creds = Credentials(**token)
 

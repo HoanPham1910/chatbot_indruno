@@ -350,3 +350,96 @@ def get_device_key_by_gmail(email):
             cur.close()
         if conn:
             conn.close()
+def get_gmail_by_device_key(device_key):
+    
+
+    """
+    Lấy Gmail đang gắn với device_key.
+    Dùng cho ESP32: ESP gửi device_key, server tự tìm Gmail tương ứng.
+    """
+
+    if not device_key:
+        return None
+
+    conn = None
+    cur = None
+
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+
+        cur.execute("""
+            SELECT gmail
+            FROM user_ai
+            WHERE device_key = %s
+              AND gmail IS NOT NULL
+              AND status = 'yes'
+            LIMIT 1
+        """, (device_key,))
+
+        row = cur.fetchone()
+
+        if not row:
+            return None
+
+        return row[0]
+
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()
+def get_user_device_key_status(email):
+    """
+    Kiểm tra Gmail đã tồn tại và đã có device_key chưa.
+
+    Return:
+    - exists: Gmail có trong user_ai chưa
+    - has_device_key: Gmail đã có device_key chưa
+    - device_key: key hiện tại nếu có
+    """
+
+    if not email:
+        return {
+            "exists": False,
+            "has_device_key": False,
+            "device_key": None
+        }
+
+    conn = None
+    cur = None
+
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+
+        cur.execute("""
+            SELECT gmail, device_key, status
+            FROM user_ai
+            WHERE gmail = %s
+            LIMIT 1
+        """, (email,))
+
+        row = cur.fetchone()
+
+        if not row:
+            return {
+                "exists": False,
+                "has_device_key": False,
+                "device_key": None
+            }
+
+        gmail, device_key, status = row
+
+        return {
+            "exists": True,
+            "has_device_key": bool(device_key),
+            "device_key": device_key,
+            "status": status
+        }
+
+    finally:
+        if cur:
+            cur.close()
+        if conn:
+            conn.close()

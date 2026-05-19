@@ -7,7 +7,12 @@ from flask import Flask, request, jsonify, redirect, session, render_template
 from flask_sock import Sock
 from google_auth_oauthlib.flow import Flow
 import uuid
-from Model_expander.intent_classifier import classify_intent, parse_light_command, normalize_text
+from Model_expander.intent_classifier import (
+    classify_intent,
+    parse_light_command,
+    normalize_text,
+    need_calendar_user,
+)
 from Model_expander.llm import GroqLLM
 from Model_expander.TTS_socket import start_render_async, get_chunk as get_chunk_for_session
 from Service.on_off_light import (
@@ -36,6 +41,8 @@ from Model_expander.database import (
     release_device_key,
     check_device_key_valid_for_login,
     get_device_key_by_gmail,
+    get_gmail_by_device_key,
+    get_user_device_key_status,
 )
 
 
@@ -304,11 +311,12 @@ def security_submit():
     if is_device_key_used(device_key):
         return render_template(
             "device_key.html",
-            error="Device Key này đã được sử dụng bởi tài khoản khác. Vui lòng nhập key khác.",
+            error="Thiết bị này đã được sử dụng bởi tài khoản khác",
             device_key=device_key
         )
 
-    # 3. Key hợp lệ thì cho qua login Google
+    # 3. Login theo mode nhập key mới
+    session["login_mode"] = "new_key"
     session["pending_device_key"] = device_key
 
     print("DEVICE KEY:", device_key)
@@ -326,8 +334,27 @@ def ask():
 
     question = (data.get("question") or "").strip()
     tts      = data.get("tts", True)
-    user_id  = data.get("user_id", "default")
-    device_id = data.get("device_id", "unknown_device")
+
+    device_id = (
+        data.get("device_id")
+        or data.get("device_key")
+        or "unknown_device"
+    )
+
+    device_id = str(device_id).strip().upper()
+
+    # Chỉ cần Gmail/user_id khi dùng chức năng Calendar
+    user_id = None
+
+    if need_calendar_user(question):
+        user_id = get_gmail_by_device_key(device_id)
+
+        if not user_id:
+            return _make_response(
+                "Bạn cần liên kết Gmail của bạn thông qua Website trước khi dùng tính năng đặt lịch thông qua GoogleCalendar",
+                tts,
+                device_id
+            )
 
 
     # ── 1. BASIC SANITY CHECK ──────────────────────────────────────────────
@@ -363,11 +390,6 @@ def ask():
         pass
     _last_stream_time = now_ts
 
-    # ── 4. USER FALLBACK ───────────────────────────────────────────────────
-    if not user_id:
-        users   = list_user_ids()
-        user_id = users[0] if users else "default"
-
     log_ask(f"[ASK] user={user_id} | {question}")
     t = q
 
@@ -375,27 +397,39 @@ def ask():
     #  5. PENDING CALENDAR EVENT CONFIRMATION  ←── NEW BLOCK (check first)
     # ══════════════════════════════════════════════════════════════════════
     with _event_lock:
-        pending_event = dict(_pending_event)
+        pending_event = _pending_event.get(device_id)
 
     if pending_event:
         if any(w in t for w in CONFIRM_YES):
             with _event_lock:
-                _pending_event.clear()
+                _pending_event.pop(device_id, None)
+
             try:
                 weekdays = ["thứ 2","thứ 3","thứ 4","thứ 5","thứ 6","thứ 7","chủ nhật"]
                 created_count = 0
+
+                event_user_id = pending_event.get("user_id") or user_id
+
                 for date_str in pending_event["dates"]:
                     start_dt, end_dt = _build_start_end(pending_event, date_str)
-                    create_event(user_id, summary=pending_event["title"],
-                                 start_dt=start_dt, end_dt=end_dt)
+
+                    create_event(
+                        event_user_id,
+                        summary=pending_event["title"],
+                        start_dt=start_dt,
+                        end_dt=end_dt
+                    )
+
                     created_count += 1
 
                 if created_count == 1:
                     start_dt, _ = _build_start_end(pending_event, pending_event["dates"][0])
                     weekday = weekdays[start_dt.weekday()]
-                    answer = (f"Đã đặt lịch '{pending_event['title']}' thành công! "
-                              f"📅 {weekday} ngày {start_dt.strftime('%d/%m/%Y')} "
-                              f"lúc {pending_event['time']}.")
+                    answer = (
+                        f"Đã đặt lịch '{pending_event['title']}' thành công! "
+                        f"📅 {weekday} ngày {start_dt.strftime('%d/%m/%Y')} "
+                        f"lúc {pending_event['time']}."
+                    )
                 else:
                     answer = f"Đã đặt {created_count} lịch '{pending_event['title']}' thành công!"
 
@@ -405,13 +439,16 @@ def ask():
 
         elif any(w in t for w in CONFIRM_NO):
             with _event_lock:
-                _pending_event.clear()
+                _pending_event.pop(device_id, None)
+
             answer = "Đã hủy. Bạn cần mình giúp gì khác không?"
 
         else:
             start_dt, _ = _build_start_end(pending_event, pending_event["dates"][0])
             answer = format_event_confirm(
-                pending_event["title"], start_dt, pending_event["duration_minutes"]
+                pending_event["title"],
+                start_dt,
+                pending_event["duration_minutes"]
             )
 
         return _make_response(answer, tts, device_id)
@@ -484,7 +521,7 @@ def ask():
 
     # ── 7. INTENT ROUTING ─────────────────────────────────────────────────
     intent_label = classify_intent(question)
-
+    need_calendar = need_calendar_user(question)
     # ── 7a. Light control ─────────────────────────────────────────────────
     if intent_label == "on_off_den":
 
@@ -523,8 +560,11 @@ def ask():
         event_data = bot.parse_event(question, get_today_info())
 
         if event_data:
+            event_data["user_id"] = user_id
+            event_data["device_id"] = device_id
+
             with _event_lock:
-                _pending_event.update(event_data)
+                _pending_event[device_id] = event_data
 
             dates    = event_data["dates"]
             weekdays = ["thứ 2","thứ 3","thứ 4","thứ 5","thứ 6","thứ 7","chủ nhật"]
@@ -794,57 +834,120 @@ def api_release_device_key():
         "device_key": device_key
     })
 # ── OAuth ──────────────────────────────────────────────────────────────────
+@app.get("/login-existing")
+def login_existing():
+
+    session["login_mode"] = "existing"
+    session.pop("pending_device_key", None)
+
+    return redirect("/login")
 @app.route("/login")
 def login():
-    user_id = request.args.get("user_id", "default")
     flow = Flow.from_client_secrets_file(
         "Token/client_secret_web.json",
         scopes=SCOPES,
         redirect_uri="https://untapped-oxidation-expend.ngrok-free.dev/oauth2callback",
     )
+
     auth_url, state = flow.authorization_url(
         access_type="offline",
         prompt="consent",
         include_granted_scopes="true",
     )
-    session["state"]   = state
-    session["user_id"] = user_id
+
+    session["state"] = state
+
     if hasattr(flow, "code_verifier") and flow.code_verifier:
         session["code_verifier"] = flow.code_verifier
+
     return redirect(auth_url)
 
 
 @app.route("/oauth2callback")
 def oauth2callback():
-    user_id = session.get("user_id", "default")
     flow = Flow.from_client_secrets_file(
         "Token/client_secret_web.json",
         scopes=SCOPES,
         state=session["state"],
         redirect_uri="https://untapped-oxidation-expend.ngrok-free.dev/oauth2callback",
     )
+
     if "code_verifier" in session:
         flow.code_verifier = session["code_verifier"]
 
     from urllib.parse import urlparse, urlunparse
+
     parsed = urlparse(request.url)
+
     correct_url = urlunparse((
-        "https", "untapped-oxidation-expend.ngrok-free.dev",
-        parsed.path, parsed.params, parsed.query, parsed.fragment,
+        "https",
+        "untapped-oxidation-expend.ngrok-free.dev",
+        parsed.path,
+        parsed.params,
+        parsed.query,
+        parsed.fragment,
     ))
+
     flow.fetch_token(authorization_response=correct_url)
     creds = flow.credentials
 
-    # Lấy thông tin user từ Google
     import requests as req
+
     userinfo = req.get(
         "https://www.googleapis.com/oauth2/v3/userinfo",
         headers={"Authorization": f"Bearer {creds.token}"}
     ).json()
 
     email = userinfo.get("email", "default")
+    name = userinfo.get("name", email)
+    picture = userinfo.get("picture", "")
 
+    login_mode = session.get("login_mode", "new_key")
     device_key = session.get("pending_device_key")
+
+    # =========================================================
+    # MODE 1: Người dùng bấm "Đã có Device Key"
+    # =========================================================
+    if login_mode == "existing":
+        user_status = get_user_device_key_status(email)
+
+        if not user_status["exists"]:
+            session.clear()
+
+            return render_template(
+                "device_key.html",
+                error="Tài khoản không tồn tại. Vui lòng nhập Device Key để liên kết trước.",
+                device_key=""
+            )
+
+        if not user_status["has_device_key"]:
+            session.clear()
+
+            return render_template(
+                "device_key.html",
+                error="Tài khoản này chưa có Device Key. Vui lòng nhập Device Key để liên kết thiết bị.",
+                device_key=""
+            )
+
+        session["user_id"] = email
+        session["user_name"] = name
+        session["user_email"] = email
+        session["user_picture"] = picture
+        session["device_key"] = user_status["device_key"]
+
+        return redirect("/app")
+
+    # =========================================================
+    # MODE 2: Người dùng nhập Device Key mới
+    # =========================================================
+    if not device_key:
+        session.clear()
+
+        return render_template(
+            "device_key.html",
+            error="Bạn chưa nhập Device Key. Vui lòng nhập Device Key trước khi đăng nhập.",
+            device_key=""
+        )
 
     try:
         save_login_to_db(
@@ -862,13 +965,13 @@ def oauth2callback():
             device_key=device_key
         )
 
-    session["user_id"]      = email               # ← session lưu email
-    session["user_name"]    = userinfo.get("name", email)
-    session["user_email"]   = email
-    session["user_picture"] = userinfo.get("picture", "")
+    session["user_id"] = email
+    session["user_name"] = name
+    session["user_email"] = email
+    session["user_picture"] = picture
+    session["device_key"] = device_key
 
-    return redirect("/app") 
-
+    return redirect("/app")
 @app.get("/api/me")
 def api_me():
     user_id = session.get("user_id")
