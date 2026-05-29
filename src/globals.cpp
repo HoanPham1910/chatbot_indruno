@@ -1,5 +1,8 @@
 #include "globals.h"
 
+
+//  * File khai báo các biến global dùng chung giữa nhiều module.
+
 uint8_t*      s_mic_buf       = NULL;
 uint8_t*      s_wav_buff      = NULL;
 OpusDecoder*  s_opus_dec      = NULL;

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ESP32 WiFi Config</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+
+<body>
+    <div class="card">
+        <h1>WiFi Configuration</h1>
+
+        <p id="status"></p>
+
+        <div class="form-group">
+            <label>SSID</label>
+            <input type="text" id="ssid" placeholder="Tên WiFi" maxlength="32">
+        </div>
+
+        <div class="form-group">
+            <label>Password</label>
+            <input type="password" id="password" placeholder="Mật khẩu" maxlength="64">
+        </div>
+
+        <button onclick="saveWifi()">
+            Lưu và Kết nối
+        </button>
+    </div>
+
+    <script>
+        fetch('/wifi/get')
+            .then(r => r.json())
+            .then(data => {
+                if (data.ssid) {
+                    document.getElementById('ssid').value = data.ssid;
+                }
+            })
+            .catch(() => {
+                console.log('Không đọc được WiFi hiện tại');
+            });
+
+        function saveWifi() {
+            const ssid = document.getElementById('ssid').value.trim();
+            const password = document.getElementById('password').value;
+            const status = document.getElementById('status');
+
+            if (!ssid) {
+                status.textContent = 'Vui lòng nhập SSID!';
+                status.className = 'error';
+                return;
+            }
+
+            status.textContent = 'Đang lưu WiFi...';
+            status.className = '';
+
+            fetch('/wifi/save', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    ssid: ssid,
+                    password: password
+                })
+            })
+            .then(async r => {
+                const text = await r.text();
+
+                try {
+                    return JSON.parse(text);
+                } catch (e) {
+                    throw new Error('Server không trả JSON: ' + text);
+                }
+            })
+            .then(data => {
+                if (data.success) {
+                    status.textContent = 'Đã lưu! ESP32 đang khởi động lại...';
+                    status.className = 'success';
+                } else {
+                    status.textContent = 'Lỗi: ' + data.message;
+                    status.className = 'error';
+                }
+            })
+            .catch((err) => {
+                status.textContent = 'Không thể kết nối tới ESP32 hoặc route /wifi/save bị lỗi';
+                status.className = 'error';
+                console.log(err);
+            });
+        }
+    </script>
+</body>
+</html>

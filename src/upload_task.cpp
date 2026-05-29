@@ -9,7 +9,8 @@
 #include "device_key.h"
 #include "websocket_audio.h"
 #include "upload_task.h"
-
+#include "opus_encode.h"
+#include "display_text_task.h"
 void TaskUpload(void* param) {
     while (true) {
         size_t n = xStreamBufferReceive(
@@ -21,41 +22,97 @@ void TaskUpload(void* param) {
 
         if (n == 0) continue;
 
-        writeWavHeader(s_wav_buff, n);
+        // Không gọi writeWavHeader nữa vì ta gửi Opus, không gửi WAV.
+        uint8_t* pcmData = s_wav_buff + 44;
+        size_t pcmLen = n;
 
-        size_t wavSize = n + 44;
+        size_t opusMaxLen = 128 * 1024;
+
+        uint8_t* opusData = (uint8_t*)heap_caps_malloc(
+            opusMaxLen,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+        );
+
+        if (!opusData) {
+            ESP_LOGE(TAG, "malloc opusData failed");
+            continue;
+        }
+
+        size_t opusLen = 0;
+
+        bool ok = encodePcmToLengthPrefixedOpus(
+            pcmData,
+            pcmLen,
+            opusData,
+            opusMaxLen,
+            &opusLen
+        );
+
+        if (!ok || opusLen == 0) {
+            ESP_LOGE(TAG, "encode opus failed");
+            heap_caps_free(opusData);
+            continue;
+        }
 
         String boundary = "----ESP32Boundary";
 
         String partHeader =
             "--" + boundary +
-            "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\""
-            "\r\nContent-Type: audio/wav\r\n\r\n";
+            "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.lopus\""
+            "\r\nContent-Type: application/octet-stream\r\n\r\n";
 
-        String partModel =
+        String partFormat =
             "\r\n--" + boundary +
-            "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n"
-            "whisper-large-v3-turbo\r\n";
+            "\r\nContent-Disposition: form-data; name=\"format\"\r\n\r\n"
+            "length_prefixed_opus\r\n";
 
-        String partLang =
+        String partSampleRate =
             "--" + boundary +
-            "\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n"
-            "vi\r\n";
+            "\r\nContent-Disposition: form-data; name=\"sample_rate\"\r\n\r\n" +
+            String(SAMPLE_RATE_MIC) + "\r\n";
+
+        String partChannels =
+            "--" + boundary +
+            "\r\nContent-Disposition: form-data; name=\"channels\"\r\n\r\n"
+            "1\r\n";
+
+        String partFrameMs =
+            "--" + boundary +
+            "\r\nContent-Disposition: form-data; name=\"frame_ms\"\r\n\r\n"
+            "60\r\n";
+
+        String partDevice =
+            "\r\n--" + boundary +
+            "\r\nContent-Disposition: form-data; name=\"device_id\"\r\n\r\n" +
+            deviceKey + "\r\n";
+
+        String partTts =
+            "--" + boundary +
+            "\r\nContent-Disposition: form-data; name=\"tts\"\r\n\r\n"
+            "true\r\n";
 
         String partEnd =
             "--" + boundary + "--\r\n";
 
         size_t totalLen =
             partHeader.length() +
-            wavSize +
-            partModel.length() +
-            partLang.length() +
+            opusLen +
+            partFormat.length() +
+            partSampleRate.length() +
+            partChannels.length() +
+            partFrameMs.length() +
+            partDevice.length() +
+            partTts.length() +
             partEnd.length();
 
-        uint8_t* body = (uint8_t*)heap_caps_malloc(totalLen, MALLOC_CAP_SPIRAM);
+        uint8_t* body = (uint8_t*)heap_caps_malloc(
+            totalLen,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT
+        );
 
         if (!body) {
             ESP_LOGE(TAG, "malloc body failed");
+            heap_caps_free(opusData);
             continue;
         }
 
@@ -64,73 +121,65 @@ void TaskUpload(void* param) {
         memcpy(body + off, partHeader.c_str(), partHeader.length());
         off += partHeader.length();
 
-        memcpy(body + off, s_wav_buff, wavSize);
-        off += wavSize;
+        memcpy(body + off, opusData, opusLen);
+        off += opusLen;
 
-        memcpy(body + off, partModel.c_str(), partModel.length());
-        off += partModel.length();
+        memcpy(body + off, partFormat.c_str(), partFormat.length());
+        off += partFormat.length();
 
-        memcpy(body + off, partLang.c_str(), partLang.length());
-        off += partLang.length();
+        memcpy(body + off, partSampleRate.c_str(), partSampleRate.length());
+        off += partSampleRate.length();
+
+        memcpy(body + off, partChannels.c_str(), partChannels.length());
+        off += partChannels.length();
+
+        memcpy(body + off, partFrameMs.c_str(), partFrameMs.length());
+        off += partFrameMs.length();
+
+        memcpy(body + off, partDevice.c_str(), partDevice.length());
+        off += partDevice.length();
+
+        memcpy(body + off, partTts.c_str(), partTts.length());
+        off += partTts.length();
 
         memcpy(body + off, partEnd.c_str(), partEnd.length());
+        off += partEnd.length();
 
-        HTTPClient httpGroq;
-
-        httpGroq.begin("https://api.groq.com/openai/v1/audio/transcriptions");
-        httpGroq.addHeader("Authorization", String("Bearer ") + groqApiKey);
-        httpGroq.addHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
-        httpGroq.setTimeout(15000);
-
-        String transcript = "";
-
-        int code = httpGroq.POST(body, totalLen);
-
-        heap_caps_free(body);
-
-        if (code == 200) {
-            String resp = httpGroq.getString();
-
-            transcript = parseJsonString(resp, "text");
-
-            Serial.println("[STT] " + transcript);
-        } else {
-            ESP_LOGE(TAG, "Groq error: %d", code);
-        }
-
-        httpGroq.end();
-
-        if (transcript.length() == 0) continue;
-
-        transcript.replace("\"", "\\\"");
-
-        String jsonBody =
-            "{\"question\":\"" + transcript +
-            "\",\"device_id\":\"" + deviceKey + "\"}";
+        heap_caps_free(opusData);
 
         HTTPClient httpServer;
 
-        httpServer.begin("http://" SERVER_HOST ":" + String(SERVER_PORT) + "/ask");
-        httpServer.addHeader("Content-Type", "application/json");
-        httpServer.setTimeout(30000);
+        httpServer.begin("http://" SERVER_HOST ":" + String(SERVER_PORT) + "/ask-audio");
+        httpServer.addHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
+        httpServer.setTimeout(45000);
 
-        int code2 = httpServer.POST(jsonBody);
+        int code2 = httpServer.POST(body, totalLen);
+
+        heap_caps_free(body);
 
         if (code2 == 200) {
             String resp = httpServer.getString();
 
+            Serial.println("[ASK AUDIO RESP]");
+            Serial.println(resp);
+
+            String answer = parseJsonString(resp, "answer");
             String sessionId = parseJsonString(resp, "session_id");
 
             int idx = resp.indexOf("\"total_chunks\":");
             int totalChunks = idx >= 0 ? resp.substring(idx + 15).toInt() : 0;
 
             Serial.printf(
-                "[UPLOAD] session=%s chunks=%d\n",
+                "[UPLOAD AUDIO] session=%s chunks=%d\n",
                 sessionId.c_str(),
                 totalChunks
             );
 
+            Serial.printf("[UPLOAD AUDIO] answer=%s\n", answer.c_str());
+
             if (totalChunks > 0 && sessionId.length() > 0) {
+                displayTextPrepareStreaming(answer.c_str());
+
                 String newPath =
                     "/audio/ws/" + sessionId +
                     "?device_id=" + deviceKey;
@@ -144,7 +193,8 @@ void TaskUpload(void* param) {
                 xEventGroupSetBits(EventGroupI2S, START_AUDIO_BIT);
             }
         } else {
-            ESP_LOGE(TAG, "POST /ask failed: %d", code2);
+            ESP_LOGE(TAG, "POST /ask-audio failed: %d", code2);
+            Serial.println(httpServer.getString());
         }
 
         httpServer.end();

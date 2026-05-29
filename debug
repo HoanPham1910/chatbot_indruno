@@ -1,0 +1,24 @@
+[10:36:41] [BOT] [BOT] Mình thích rồi nhé! Hôm nay là thứ 6, ngày 29/05/2026. Mình sẵn sàng giúp bạn với mọi thứ! Bạn cần gì không?
+[TTS] Rendering 5 chunks (session=f4a5eee8-8566-4419-9295-ec733d3f8ced)
+14.169.72.245 - - [29/May/2026 10:36:41] "POST /ask-audio HTTP/1.1" 200 -
+[10:36:42] [HTTP] [HTTP] 14.169.72.245 -> /audio/ws/f4a5eee8-8566-4419-9295-ec733d3f8ced
+[10:36:42] [WS] [WS CONNECT] device=J3BKB0E7LVUX session=f4a5eee8-8566-4419-9295-ec733d3f8ced
+[10:36:42] [WS] [WS] Streaming 5 chunks to J3BKB0E7LVUX
+[TTS] Released chunk 1 (3640 bytes) (session=f4a5eee8-8566-4419-9295-ec733d3f8ced)
+[10:36:42] [WS] [WS] -> chunk 1/5 split (3640 bytes)
+[TTS] Released chunk 2 (3640 bytes) (session=f4a5eee8-8566-4419-9295-ec733d3f8ced)
+[10:36:43] [WS] [WS] -> chunk 2/5 split (3640 bytes)
+[TTS] Released chunk 3 (8372 bytes) (session=f4a5eee8-8566-4419-9295-ec733d3f8ced)
+[10:36:44] [WS] [WS] -> chunk 3/5 split (8372 bytes)
+[TTS] Released chunk 4 (6552 bytes) (session=f4a5eee8-8566-4419-9295-ec733d3f8ced)
+[TTS] Released chunk 5 (3640 bytes) (session=f4a5eee8-8566-4419-9295-ec733d3f8ced)
+[TTS] Done (session=f4a5eee8-8566-4419-9295-ec733d3f8ced)
+[10:36:46] [WS] [WS] -> chunk 4/5 split (6552 bytes)
+[10:36:48] [WS] [WS] -> chunk 5/5 split (3640 bytes)
+[10:36:48] [WS] [WS DISCONNECT] J3BKB0E7LVUX
+14.169.72.245 - - [29/May/2026 10:36:48] "GET /audio/ws/f4a5eee8-8566-4419-9295-ec733d3f8ced?device_id=J3BKB0E7LVUX HTTP/1.1" 200 -
+[10:36:48] [HTTP] [HTTP] 14.169.72.245 -> /audio/ws/f4a5eee8-8566-4419-9295-ec733d3f8ced
+[10:36:48] [WS] [WS CONNECT] device=J3BKB0E7LVUX session=f4a5eee8-8566-4419-9295-ec733d3f8ced
+[10:36:48] [WS] [WS] J3BKB0E7LVUX no audio for session f4a5eee8-8566-4419-9295-ec733d3f8ced
+[10:36:48] [WS] [WS DISCONNECT] J3BKB0E7LVUX
+14.169.72.245 - - [29/May/2026 10:36:48] "GET /audio/ws/f4a5eee8-85

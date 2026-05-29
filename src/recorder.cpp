@@ -6,6 +6,8 @@
 #include "globals.h"
 #include "recorder.h"
 
+
+//  * File khai báo task ghi âm microphone.
 void recordTask(void* param) {
     const size_t CHUNK_BYTES = 1024;
 

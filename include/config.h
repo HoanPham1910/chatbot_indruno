@@ -3,12 +3,15 @@
 #include <Arduino.h>
 #include "driver/i2s.h"
 
+
+//  * File cấu hình chung của toàn bộ project.
 // WiFi
 extern const char* ssid;
 extern const char* password;
 extern const char* groqApiKey;
 
 // Server
+// #define SERVER_HOST  "192.168.1.9"
 #define SERVER_HOST  "45.76.152.99"
 #define SERVER_PORT  8019
 
@@ -27,6 +30,10 @@ extern const char* groqApiKey;
 #define RECORD_SECONDS   10
 #define BUF_SIZE_MIC     (SAMPLE_RATE_MIC * RECORD_SECONDS * 2)
 
+#define MIC_CHANNELS 1
+#define MIC_BITS_PER_SAMPLE 16
+#define OPUS_FRAME_MS 60
+#define OPUS_BITRATE 24000
 // Audio Out Config
 #define I2S_NUM_AUDIO    I2S_NUM_1
 #define I2S_BCLK_AUDIO   GPIO_NUM_15

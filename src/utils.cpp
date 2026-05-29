@@ -1,5 +1,7 @@
 #include "utils.h"
 
+
+//  * File chứa các hàm tiện ích dùng chung.
 String parseJsonString(const String& json, const char* key) {
     String search = String("\"") + key + "\":\"";
     int start = json.indexOf(search);
@@ -38,3 +40,4 @@ void writeWavHeader(uint8_t* buf, int dataSize) {
     buf[36]='d'; buf[37]='a'; buf[38]='t'; buf[39]='a';
     buf[40]=dataSize; buf[41]=dataSize>>8; buf[42]=dataSize>>16; buf[43]=dataSize>>24;
 }
+

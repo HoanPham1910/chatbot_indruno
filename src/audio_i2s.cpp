@@ -8,7 +8,11 @@
 #include "config.h"
 #include "globals.h"
 #include "audio_i2s.h"
+#include "voice_player.h"
+#include "display_task.h"
+#include "display_text_task.h"
 
+//  * File khai báo các hàm xử lý I2S audio.
 void initOpusDecoder() {
     int err;
 
@@ -122,21 +126,41 @@ void playBellTone() {
     }
 
     heap_caps_free(buf);
-
+    vTaskDelay(pdMS_TO_TICKS(300));
     i2s_zero_dma_buffer(I2S_NUM_AUDIO);
     vTaskDelay(pdMS_TO_TICKS(200));
 }
 
 void task_i2s_writer(void* arg) {
     while (true) {
+        if (isVoicePlaying()) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
         while (xStreamBufferBytesAvailable(s_streambuf_audio) < 2 && !wsAudioActive) {
+            if (isVoicePlaying()) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+
             vTaskDelay(pdMS_TO_TICKS(10));
+        }
+
+        if (isVoicePlaying()) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
         }
 
         if (xStreamBufferBytesAvailable(s_streambuf_audio) < 2) {
             uint32_t waitMs = 0;
 
             while (xStreamBufferBytesAvailable(s_streambuf_audio) < 2) {
+                if (isVoicePlaying()) {
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                    continue;
+                }
+
                 if (waitMs > 5000) {
                     Serial.println("[I2S] Timeout waiting for data");
                     goto idle;
@@ -147,6 +171,11 @@ void task_i2s_writer(void* arg) {
             }
         }
 
+        if (isVoicePlaying()) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+
         mute_mic = true;
 
         Serial.println("[I2S] Playing");
@@ -155,16 +184,41 @@ void task_i2s_writer(void* arg) {
             uint32_t waitMs = 0;
 
             while (xStreamBufferBytesAvailable(s_streambuf_audio) < 2048) {
-                if (wsAudioDone || ++waitMs * 5 > 2000) break;
+                if (isVoicePlaying()) {
+                    mute_mic = false;
+                    vTaskDelay(pdMS_TO_TICKS(20));
+                    goto idle;
+                }
+
+                if (wsAudioDone || ++waitMs * 5 > 2000) {
+                    break;
+                }
+
                 vTaskDelay(pdMS_TO_TICKS(5));
             }
         }
 
-        Serial.println("[I2S] Start playback");
+        if (isVoicePlaying()) {
+            mute_mic = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
 
+        Serial.println("[I2S] Start playback");
+        displaySetVideoPlaying(true);
+        displayTextStartStreaming();
         while (true) {
+            if (isVoicePlaying()) {
+                Serial.println("[I2S] Voice playing, stop main playback");
+                displaySetVideoPlaying(false);
+                break;
+            }
+
             if (xStreamBufferBytesAvailable(s_streambuf_audio) <= 2) {
-                if (wsAudioDone) break;
+                if (wsAudioDone && xStreamBufferBytesAvailable(s_streambuf_audio) == 0) {
+                        vTaskDelay(pdMS_TO_TICKS(300));
+                        break;
+                    }
 
                 vTaskDelay(pdMS_TO_TICKS(5));
                 continue;
@@ -206,20 +260,32 @@ void task_i2s_writer(void* arg) {
                 0
             );
 
-            if (samples < 0) continue;
+            if (samples < 0) {
+                continue;
+            }
 
             const float gain = 4.0f;
 
             for (int i = 0; i < samples; i++) {
                 int32_t val = (int32_t)(s_pcm_out[i] * gain);
 
-                if (val > 32767) val = 32767;
-                if (val < -32768) val = -32768;
+                if (val > 32767) {
+                    val = 32767;
+                }
+
+                if (val < -32768) {
+                    val = -32768;
+                }
 
                 s_pcm_out[i] = (int16_t)val;
             }
 
-            size_t written;
+            if (isVoicePlaying()) {
+                Serial.println("[I2S] Voice playing before write, skip frame");
+                break;
+            }
+
+            size_t written = 0;
 
             i2s_write(
                 I2S_NUM_AUDIO,
@@ -228,22 +294,39 @@ void task_i2s_writer(void* arg) {
                 &written,
                 portMAX_DELAY
             );
+
+            if (written > 0) {
+                displayTextOnPcmPlayed(written);
+            }
         }
 
         Serial.println("[I2S] Playback done");
 
+        displayTextStopStreaming();
+
+        vTaskDelay(pdMS_TO_TICKS(300));
+
+        displaySetVideoPlaying(false);
+        displayTextClear();
+
         xStreamBufferReset(s_streambuf_audio);
+
+        i2s_zero_dma_buffer(I2S_NUM_AUDIO);
 
         vTaskDelay(pdMS_TO_TICKS(300));
 
         mute_mic = false;
 
         Serial.println("[I2S] Mic unmuted");
-
+        
         continue;
 
 idle:
+        displayTextStopStreaming();
+        displaySetVideoPlaying(false);
+        displayTextClear();
         xStreamBufferReset(s_streambuf_audio);
+        i2s_zero_dma_buffer(I2S_NUM_AUDIO);
         mute_mic = false;
         vTaskDelay(pdMS_TO_TICKS(100));
     }

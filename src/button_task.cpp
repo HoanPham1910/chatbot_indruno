@@ -4,6 +4,7 @@
 #include "globals.h"
 #include "button_task.h"
 
+//  * File khai báo task đọc nút BOOT.
 void TaskButton(void* param) {
     pinMode(BOOT_BTN, INPUT_PULLUP);
 

@@ -3,6 +3,8 @@
 #include <Preferences.h>
 #include "device_key.h"
 
+
+//  * File khai báo các hàm quản lý Device Key.
 String deviceKey = "";
 
 static const char* NVS_NAMESPACE = "device";

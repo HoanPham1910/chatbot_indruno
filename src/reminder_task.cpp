@@ -9,6 +9,8 @@
 #include "websocket_audio.h"
 #include "reminder_task.h"
 
+
+//  * File khai báo task kiểm tra lịch nhắc từ server.
 void TaskReminderPoll(void* param) {
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(5000));

@@ -4,7 +4,12 @@
 #include "config.h"
 #include "globals.h"
 #include "websocket_audio.h"
+#include "display_text_task.h"
 
+
+
+static int wsAudioChunkIndex = 0;
+//  * File khai báo phần nhận audio từ server qua WebSocket.
 void setWsSessionPath(const String& path) {
     taskENTER_CRITICAL(&wsPathMux);
 
@@ -13,21 +18,33 @@ void setWsSessionPath(const String& path) {
 
     taskEXIT_CRITICAL(&wsPathMux);
 }
-
 void onWsAudioEvent(WStype_t type, uint8_t* payload, size_t length) {
     switch (type) {
         case WStype_CONNECTED:
             Serial.println("[WS] Connected");
+            wsAudioChunkIndex = 0;
             break;
 
-        case WStype_BIN:
-            xStreamBufferSend(
-                s_streambuf_audio,
-                payload,
-                length,
-                pdMS_TO_TICKS(20)
-            );
+        case WStype_BIN: {
+            size_t totalSent = 0;
+
+            while (totalSent < length) {
+                size_t sent = xStreamBufferSend(
+                    s_streambuf_audio,
+                    payload + totalSent,
+                    length - totalSent,
+                    pdMS_TO_TICKS(200)
+                );
+
+                if (sent > 0) {
+                    totalSent += sent;
+                } else {
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                }
+            }
+
             break;
+        }
 
         case WStype_DISCONNECTED:
             Serial.println("[WS] Disconnected");
@@ -43,7 +60,6 @@ void onWsAudioEvent(WStype_t type, uint8_t* payload, size_t length) {
             break;
     }
 }
-
 void task_ws_audio(void* param) {
     while (true) {
         xEventGroupWaitBits(
