@@ -2,279 +2,321 @@
 
 #include <Arduino.h>
 #include <string.h>
+#include <ctype.h>
 
-#include "config.h"
 #include "display_task.h"
 
 // =====================================================
 // CONFIG
 // =====================================================
-#define TEXT_QUEUE_LEN          8
-#define MAX_ANSWER_LEN          768
-#define MAX_WORDS               120
-#define MAX_WORD_LEN            32
+#define MAX_ANSWER_LEN   2048
+#define MAX_WORDS        320
+#define MAX_WORD_LEN     32
 
-// Tốc độ chữ ước lượng.
-// 3.2 từ/giây khá gần giọng nói tiếng Việt bình thường.
-// Nếu chữ chạy nhanh quá: giảm 3.2 xuống 2.8
-// Nếu chữ chạy chậm quá: tăng 3.2 lên 3.8
-#define TEXT_WORDS_PER_SECOND   3.2f
-
-// Không vẽ text quá dày, tránh tranh SPI/TFT
-#define TEXT_UPDATE_MS          120
-#define WORDS_PER_PAGE 10
-
-// =====================================================
-// EVENT
-// =====================================================
-enum TextEventType : uint8_t {
-    TEXT_EVT_START = 1,
-    TEXT_EVT_PCM   = 2,
-    TEXT_EVT_STOP  = 3,
-    TEXT_EVT_CLEAR = 4
-};
-
-typedef struct {
-    TextEventType type;
-    uint32_t bytes;
-} text_event_t;
-
+#define WORDS_PER_PAGE   8
+#define PAGE_TIME_MS     2600
 // =====================================================
 // STATE
 // =====================================================
-static QueueHandle_t textQueue = NULL;
-static TaskHandle_t textTaskHandle = NULL;
-
 static char answerBuf[MAX_ANSWER_LEN];
 
 static char words[MAX_WORDS][MAX_WORD_LEN];
 static int wordCount = 0;
 
 static bool textRunning = false;
+static uint32_t streamStartMs = 0;
+
+static int lastPageIndex = -1;
+
+static char lastLine1[64] = "";
+static char lastLine2[64] = "";
+static char lastLine3[64] = "";
 static uint64_t playedPcmBytes = 0;
 
-static int lastShownWords = -1;
-static uint32_t lastDrawMs = 0;
-
-// PCM byte mỗi giây
-static const float PCM_BYTES_PER_SECOND =
-    (float)SAMPLE_RATE_AUDIO * 2.0f * (float)OPUS_CHANNELS;
-
 // =====================================================
-// Utility: reset words
+// Helper: clear cache text
 // =====================================================
-static void resetWords() {
-    for (int i = 0; i < MAX_WORDS; i++) {
-        words[i][0] = '\0';
-    }
-
-    wordCount = 0;
+static void clearLastLines() {
+    lastLine1[0] = '\0';
+    lastLine2[0] = '\0';
+    lastLine3[0] = '\0';
 }
 
 // =====================================================
-// Cắt answer thành từng word
-// Không cắt giữa chữ UTF-8 vì strtok cắt theo dấu cách
+// Helper: append word to line
+// =====================================================
+static void appendWordToLine(char* line, size_t lineSize, const char* word) {
+    if (!line || !word || word[0] == '\0') {
+        return;
+    }
+
+    size_t len = strlen(line);
+    size_t wlen = strlen(word);
+
+    if (len == 0) {
+        if (wlen < lineSize) {
+            strncpy(line, word, lineSize - 1);
+            line[lineSize - 1] = '\0';
+        }
+        return;
+    }
+
+    // cần thêm khoảng trắng + word
+    if (len + 1 + wlen < lineSize) {
+        strncat(line, " ", lineSize - strlen(line) - 1);
+        strncat(line, word, lineSize - strlen(line) - 1);
+    }
+}
+
+// =====================================================
+// Split answer to words
 // =====================================================
 static void splitAnswerToWords(const char* answer) {
-    resetWords();
+    wordCount = 0;
+    answerBuf[0] = '\0';
 
-    if (!answer) return;
+    if (!answer || answer[0] == '\0') {
+        return;
+    }
 
     strncpy(answerBuf, answer, sizeof(answerBuf) - 1);
     answerBuf[sizeof(answerBuf) - 1] = '\0';
 
-    char* token = strtok(answerBuf, " ");
-
-    while (token && wordCount < MAX_WORDS) {
-        strncpy(words[wordCount], token, MAX_WORD_LEN - 1);
-        words[wordCount][MAX_WORD_LEN - 1] = '\0';
-
-        wordCount++;
-        token = strtok(NULL, " ");
+    // Sửa lỗi hiện "\n" trên màn hình
+    // Trường hợp server gửi literal backslash+n thay vì newline thật
+    for (char* q = answerBuf; *q; q++) {
+        if (q[0] == '\\' && q[1] != '\0') {
+            if (q[1] == 'n' || q[1] == 'r' || q[1] == 't') {
+                q[0] = ' ';
+                q[1] = ' ';
+                q++;
+            }
+        }
     }
 
-    Serial.printf("[TEXT] Prepared streaming words=%d\n", wordCount);
+    char* p = answerBuf;
 
-    for (int i = 0; i < wordCount; i++) {
-        Serial.printf("[TEXT] word %02d: %s\n", i + 1, words[i]);
+    while (*p && wordCount < MAX_WORDS) {
+        // bỏ khoảng trắng đầu
+        while (*p && isspace((unsigned char)*p)) {
+            p++;
+        }
+
+        if (!*p) {
+            break;
+        }
+
+        char* start = p;
+
+        // tìm cuối từ
+        while (*p && !isspace((unsigned char)*p)) {
+            p++;
+        }
+
+        int len = p - start;
+
+        if (len > 0) {
+            if (len >= MAX_WORD_LEN) {
+                len = MAX_WORD_LEN - 1;
+            }
+
+            memcpy(words[wordCount], start, len);
+            words[wordCount][len] = '\0';
+            wordCount++;
+        }
     }
+
+    Serial.printf("[DISPLAY_TEXT] Split words: %d\n", wordCount);
 }
 
 // =====================================================
-// Build 3 dòng subtitle từ các word gần vị trí hiện tại
-// Kiểu hiển thị: sliding window, chỉ hiện phần đang nói gần nhất
+// Build page lines: 8 từ / trang, chia 3 / 3 / 2
 // =====================================================
+static void buildPageLines(
+    int pageIndex,
+    char* line1,
+    char* line2,
+    char* line3
+) {
+    line1[0] = '\0';
+    line2[0] = '\0';
+    line3[0] = '\0';
 
-static void buildSubtitleLines(int shownWords, char* l1, char* l2, char* l3) {
-    l1[0] = '\0';
-    l2[0] = '\0';
-    l3[0] = '\0';
-
-    if (wordCount <= 0 || shownWords <= 0) {
+    if (wordCount <= 0) {
         return;
     }
 
-    if (shownWords > wordCount) {
-        shownWords = wordCount;
+    if (pageIndex < 0) {
+        pageIndex = 0;
     }
 
-    int pageIndex = (shownWords - 1) / WORDS_PER_PAGE;
-    int startWord = pageIndex * WORDS_PER_PAGE;
-    int endWord = startWord + WORDS_PER_PAGE;
+    int start = pageIndex * WORDS_PER_PAGE;
 
-    if (endWord > wordCount) {
-        endWord = wordCount;
+    // Nếu vượt quá cuối thì giữ ở trang cuối
+    if (start >= wordCount) {
+        int lastPage = (wordCount - 1) / WORDS_PER_PAGE;
+        start = lastPage * WORDS_PER_PAGE;
     }
 
-    const int lineMax = 24; // nếu chữ vẫn dài, giảm xuống 20 hoặc 22
+    int count = wordCount - start;
 
-    char* lines[3] = { l1, l2, l3 };
-    int lineIndex = 0;
+    if (count > WORDS_PER_PAGE) {
+        count = WORDS_PER_PAGE;
+    }
 
-    for (int i = startWord; i < endWord && lineIndex < 3; i++) {
-        int currLen = strlen(lines[lineIndex]);
-        int wordLen = strlen(words[i]);
+    // Chia 8 từ thành 3 dòng: 3 / 3 / 2
+    for (int i = 0; i < count; i++) {
+        const char* w = words[start + i];
 
-        // Nếu 1 từ quá dài, cắt ngắn để tránh tràn màn hình
-        char safeWord[MAX_WORD_LEN];
-        strncpy(safeWord, words[i], sizeof(safeWord) - 1);
-        safeWord[sizeof(safeWord) - 1] = '\0';
-
-        if (wordLen > lineMax) {
-            safeWord[lineMax] = '\0';
-            wordLen = strlen(safeWord);
-        }
-
-        if (currLen == 0) {
-            strncat(lines[lineIndex], safeWord, 63);
-        } else if (currLen + 1 + wordLen <= lineMax) {
-            strncat(lines[lineIndex], " ", 63 - strlen(lines[lineIndex]));
-            strncat(lines[lineIndex], safeWord, 63 - strlen(lines[lineIndex]));
+        if (i < 3) {
+            appendWordToLine(line1, 64, w);
+        } else if (i < 6) {
+            appendWordToLine(line2, 64, w);
         } else {
-            lineIndex++;
-
-            if (lineIndex >= 3) {
-                break;
-            }
-
-            strncat(lines[lineIndex], safeWord, 63);
+            appendWordToLine(line3, 64, w);
         }
     }
 }
+
 // =====================================================
-// Update text theo số PCM byte đã phát
+// Draw page if changed
 // =====================================================
-static void updateTextByPcmProgress() {
+static void drawPageIfChanged(int pageIndex) {
+    char line1[64] = "";
+    char line2[64] = "";
+    char line3[64] = "";
+
+    buildPageLines(pageIndex, line1, line2, line3);
+
+    // Nếu giống y chang lần trước thì không vẽ lại
+    if (
+        strcmp(line1, lastLine1) == 0 &&
+        strcmp(line2, lastLine2) == 0 &&
+        strcmp(line3, lastLine3) == 0
+    ) {
+        return;
+    }
+
+    strncpy(lastLine1, line1, sizeof(lastLine1) - 1);
+    lastLine1[sizeof(lastLine1) - 1] = '\0';
+
+    strncpy(lastLine2, line2, sizeof(lastLine2) - 1);
+    lastLine2[sizeof(lastLine2) - 1] = '\0';
+
+    strncpy(lastLine3, line3, sizeof(lastLine3) - 1);
+    lastLine3[sizeof(lastLine3) - 1] = '\0';
+
+    displaySetText(line1, line2, line3);
+
+    Serial.printf(
+        "[DISPLAY_TEXT] Page %d: '%s' / '%s' / '%s'\n",
+        pageIndex,
+        line1,
+        line2,
+        line3
+    );
+}
+
+// =====================================================
+// Update text by time
+// =====================================================
+static void updateTextByTime() {
     if (!textRunning || wordCount <= 0) {
         return;
     }
 
     uint32_t now = millis();
+    uint32_t elapsed = now - streamStartMs;
 
-    if (now - lastDrawMs < TEXT_UPDATE_MS) {
+    int pageIndex = elapsed / PAGE_TIME_MS;
+
+    int maxPage = 0;
+
+    if (wordCount > 0) {
+        maxPage = (wordCount - 1) / WORDS_PER_PAGE;
+    }
+
+    if (pageIndex > maxPage) {
+        pageIndex = maxPage;
+    }
+
+    if (pageIndex == lastPageIndex) {
         return;
     }
 
-    lastDrawMs = now;
+    lastPageIndex = pageIndex;
 
-    float playedSeconds = (float)playedPcmBytes / PCM_BYTES_PER_SECOND;
-
-    int shownWords = (int)(playedSeconds * TEXT_WORDS_PER_SECOND) + 1;
-
-    if (shownWords < 1) {
-        shownWords = 1;
-    }
-
-    if (shownWords > wordCount) {
-        shownWords = wordCount;
-    }
-
-    int pageIndex = (shownWords - 1) / WORDS_PER_PAGE;
-
-    if (pageIndex == lastShownWords) {
-        return;
-    }
-
-    lastShownWords = pageIndex;
-
-    char line1[64];
-    char line2[64];
-    char line3[64];
-
-    buildSubtitleLines(shownWords, line1, line2, line3);
-
-    displaySetText(line1, line2, line3);
-
-    Serial.printf(
-        "[TEXT] page=%d time=%.2fs bytes=%llu words=%d/%d\n",
-        pageIndex + 1,
-        playedSeconds,
-        playedPcmBytes,
-        shownWords,
-        wordCount
-    );
+    drawPageIfChanged(pageIndex);
 }
 
 // =====================================================
-// Public API
+// Public: prepare streaming text
+// Gọi hàm này trước khi bắt đầu phát voice.
 // =====================================================
 void displayTextPrepareStreaming(const char* answer) {
     splitAnswerToWords(answer);
 
-    playedPcmBytes = 0;
-    lastShownWords = -1;
-    lastDrawMs = 0;
     textRunning = false;
-}
+    streamStartMs = 0;
+    playedPcmBytes = 0;
+    lastPageIndex = -1;
 
-void displayTextStartStreaming() {
-    if (!textQueue) return;
+    clearLastLines();
 
-    text_event_t ev;
-    ev.type = TEXT_EVT_START;
-    ev.bytes = 0;
-
-    xQueueSend(textQueue, &ev, 0);
-}
-
-void displayTextOnPcmPlayed(size_t bytes) {
-    if (!textQueue || bytes == 0) return;
-
-    text_event_t ev;
-    ev.type = TEXT_EVT_PCM;
-    ev.bytes = (uint32_t)bytes;
-
-    // Nếu queue đầy thì bỏ qua event nhỏ, lần sau vẫn tiếp tục.
-    // Không block task I2S.
-    xQueueSend(textQueue, &ev, 0);
-}
-
-void displayTextStopStreaming() {
-    if (!textQueue) return;
-
-    text_event_t ev;
-    ev.type = TEXT_EVT_STOP;
-    ev.bytes = 0;
-
-    xQueueSend(textQueue, &ev, 0);
-}
-
-void displayTextClear() {
-    if (!textQueue) {
-        displaySetText("Xin chào !", "Tôi là trợ lý", "AI của bạn.");
-        return;
-    }
-
-    text_event_t ev;
-    ev.type = TEXT_EVT_CLEAR;
-    ev.bytes = 0;
-
-    xQueueSend(textQueue, &ev, 0);
+    Serial.println("[DISPLAY_TEXT] Prepared streaming text");
 }
 
 // =====================================================
-// API cũ: giữ lại để khỏi lỗi compile
-// Không dùng cho streaming mới
+// Public: start streaming text
+// audio_i2s.cpp đang gọi hàm này
+// =====================================================
+void displayTextStartStreaming() {
+    textRunning = true;
+    streamStartMs = millis();
+    playedPcmBytes = 0;
+    lastPageIndex = -1;
+
+    clearLastLines();
+
+    Serial.println("[DISPLAY_TEXT] Start streaming");
+
+    // Hiện trang đầu ngay khi bắt đầu phát loa
+    drawPageIfChanged(0);
+}
+
+// =====================================================
+// Public: update when PCM played
+// audio_i2s.cpp đang gọi hàm này
+// Bản mới không sync theo byte nữa, chỉ dùng làm trigger update theo thời gian.
+// =====================================================
+void displayTextOnPcmPlayed(uint32_t pcmBytes) {
+    if (!textRunning) {
+        return;
+    }
+
+    playedPcmBytes += pcmBytes;
+
+    updateTextByTime();
+}
+
+// =====================================================
+// Public: stop / clear text
+// =====================================================
+void displayTextClear() {
+    textRunning = false;
+    streamStartMs = 0;
+    playedPcmBytes = 0;
+    lastPageIndex = -1;
+
+    clearLastLines();
+
+    displaySetText("Sẵn sàng", "Nhấn giữ nút để nói", "");
+
+    Serial.println("[DISPLAY_TEXT] Clear");
+}
+
+// =====================================================
+// Compatibility with old code
 // =====================================================
 void displayTextPrepareAnswer(const char* answer, int totalChunks) {
     (void)totalChunks;
@@ -282,82 +324,51 @@ void displayTextPrepareAnswer(const char* answer, int totalChunks) {
 }
 
 void displayTextShowChunk(int chunkIndex) {
-    (void)chunkIndex;
-    // Không dùng nữa trong mode streaming theo PCM
-}
-
-// =====================================================
-// Task
-// =====================================================
-static void TaskDisplayText(void* pv) {
-    text_event_t ev;
-
-    while (true) {
-        if (xQueueReceive(textQueue, &ev, portMAX_DELAY) == pdTRUE) {
-            switch (ev.type) {
-                case TEXT_EVT_START:
-                    playedPcmBytes = 0;
-                    lastShownWords = -1;
-                    lastDrawMs = 0;
-                    textRunning = true;
-
-                    Serial.println("[TEXT] Streaming start");
-
-                    updateTextByPcmProgress();
-                    break;
-
-                case TEXT_EVT_PCM:
-                    if (textRunning) {
-                        playedPcmBytes += ev.bytes;
-                        updateTextByPcmProgress();
-                    }
-                    break;
-
-                case TEXT_EVT_STOP:
-                    textRunning = false;
-
-                    // Khi phát xong, hiện hết câu một nhịp cuối.
-                    if (wordCount > 0) {
-                        char line1[64];
-                        char line2[64];
-                        char line3[64];
-
-                        buildSubtitleLines(wordCount, line1, line2, line3);
-                        displaySetText(line1, line2, line3);
-                    }
-
-                    Serial.println("[TEXT] Streaming stop");
-                    break;
-
-                case TEXT_EVT_CLEAR:
-                    textRunning = false;
-                    displaySetText("Xin chào !", "Tôi là trợ lý", "AI của bạn.");
-                    break;
-
-                default:
-                    break;
-            }
-        }
-    }
-}
-
-void startDisplayTextTask() {
-    if (textQueue == NULL) {
-        textQueue = xQueueCreate(TEXT_QUEUE_LEN, sizeof(text_event_t));
-        assert(textQueue);
-    }
-
-    if (textTaskHandle != NULL) {
+    if (wordCount <= 0) {
         return;
     }
 
-    xTaskCreatePinnedToCore(
-        TaskDisplayText,
-        "display_text",
-        4 * 1024,
-        NULL,
-        1,
-        &textTaskHandle,
-        0
-    );
+    if (chunkIndex < 0) {
+        chunkIndex = 0;
+    }
+
+    int maxPage = (wordCount - 1) / WORDS_PER_PAGE;
+
+    if (chunkIndex > maxPage) {
+        chunkIndex = maxPage;
+    }
+
+    drawPageIfChanged(chunkIndex);
+}
+
+// =====================================================
+// Optional aliases nếu file khác đang gọi tên này
+// =====================================================
+void displayTextAddPcmBytes(uint32_t pcmBytes) {
+    displayTextOnPcmPlayed(pcmBytes);
+}
+
+void displayTextSetPcmBytes(uint32_t pcmBytes) {
+    playedPcmBytes = pcmBytes;
+    updateTextByTime();
+}
+
+// =====================================================
+// Display text task
+// Hiện tại không cần task riêng, nhưng giữ hàm để không lỗi project.
+// =====================================================
+void startDisplayTextTask() {
+    Serial.println("[DISPLAY_TEXT] Task not needed, using time-based update");
+}
+void displayTextStopStreaming() {
+    textRunning = false;
+    streamStartMs = 0;
+    playedPcmBytes = 0;
+    lastPageIndex = -1;
+
+    clearLastLines();
+    clearSetText();
+    displaySetText("Sẵn sàng", "Nhấn giữ nút để nói", "");
+
+    Serial.println("[DISPLAY_TEXT] Stop streaming -> ready text");
 }

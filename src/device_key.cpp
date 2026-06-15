@@ -187,3 +187,60 @@ bool initDeviceKey(const char* serverHost, uint16_t serverPort) {
     Serial.println("[DEVICE] Flash empty, fetching from server...");
     return fetchDeviceKey(serverHost, serverPort);
 }
+
+bool checkDeviceCommand(const char* serverHost, uint16_t serverPort)
+{
+    if (deviceKey.length() == 0)
+        return false;
+
+    HTTPClient http;
+
+    String url =
+        "http://" +
+        String(serverHost) +
+        ":" +
+        String(serverPort) +
+        "/device/cmd?device_key=" +
+        deviceKey;
+
+    http.begin(url);
+    http.setTimeout(3000);
+
+    int code = http.GET();
+
+    if (code != 200)
+    {
+        http.end();
+        return false;
+    }
+
+    String resp = http.getString();
+
+    http.end();
+
+    Serial.println("[DEVICE CMD]");
+    Serial.println(resp);
+
+    String cmd = parseJsonString(resp, "cmd");
+
+    if (cmd == "q")
+    {
+        Serial.println("[DEVICE] Received unlink command");
+
+        bool ok = clearDeviceKeyFull(
+            serverHost,
+            serverPort
+        );
+
+        if (ok)
+        {
+            Serial.println("[DEVICE] Unlink success");
+            delay(1000);
+            ESP.restart();
+        }
+    }
+
+    return true;
+}
+
+

@@ -181,46 +181,11 @@ void playWifiConfigVoice() {
         return;
     }
 
-    if (!s_voice_fs_ready) {
-        Serial.println("[VOICE] FS not ready, try init...");
-        if (!initVoiceFS()) {
-            Serial.println("[VOICE] Cannot play wifi voice, FS init failed");
-            return;
-        }
-    }
+    s_wifi_voice_played = true;
 
-    File root = SPIFFS.open("/");
+    playVoiceFile("/voice/wifi_config.pcm");
+}
 
-    if (!root) {
-        Serial.println("[VOICE] Cannot open SPIFFS root");
-        return;
-    }
-
-    File file = root.openNextFile();
-
-    while (file) {
-        String name = file.name();
-
-        if (name.endsWith("wifi_config.pcm")) {
-            s_wifi_voice_played = true;
-
-            Serial.printf(
-                "[VOICE] Play found file: %s size=%u\n",
-                file.name(),
-                (unsigned)file.size()
-            );
-
-            playFileHandle(file);
-
-            file.close();
-            root.close();
-            return;
-        }
-
-        file = root.openNextFile();
-    }
-
-    root.close();
-
-    Serial.println("[VOICE] No wifi_config.pcm found to play");
+void playSuccessVoice() {
+    playVoiceFile("/voice/success.pcm");
 }

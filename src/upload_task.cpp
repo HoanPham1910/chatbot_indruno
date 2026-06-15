@@ -11,6 +11,17 @@
 #include "upload_task.h"
 #include "opus_encode.h"
 #include "display_text_task.h"
+#include "display_task.h"
+#include "globals.h"
+
+static void TaskRestoreDefaultText(void* param) {
+    vTaskDelay(pdMS_TO_TICKS(20000));
+
+    clearSetText();
+    displaySetText("Sẵn sàng", "Nhấn nút để nói", "");
+
+    vTaskDelete(NULL);
+}
 void TaskUpload(void* param) {
     while (true) {
         size_t n = xStreamBufferReceive(
@@ -21,7 +32,7 @@ void TaskUpload(void* param) {
         );
 
         if (n == 0) continue;
-
+        SystemBusyBegin();
         // Không gọi writeWavHeader nữa vì ta gửi Opus, không gửi WAV.
         uint8_t* pcmData = s_wav_buff + 44;
         size_t pcmLen = n;
@@ -169,6 +180,40 @@ void TaskUpload(void* param) {
             int idx = resp.indexOf("\"total_chunks\":");
             int totalChunks = idx >= 0 ? resp.substring(idx + 15).toInt() : 0;
 
+            bool calendarLinkRequired =
+                resp.indexOf("\"calendar_link_required\":true") >= 0;
+
+            String displayLine1 = parseJsonString(resp, "display_line1");
+            String displayLine2 = parseJsonString(resp, "display_line2");
+            String displayLine3 = parseJsonString(resp, "display_line3");
+
+            if (calendarLinkRequired) {
+                if (displayLine1.length() == 0) displayLine1 = "Liên kết Gmail";
+                if (displayLine2.length() == 0) displayLine2 = "Device Key:";
+                if (displayLine3.length() == 0) displayLine3 = deviceKey;
+
+                setText(
+                    displayLine1.c_str(),
+                    displayLine2.c_str(),
+                    displayLine3.c_str()
+                );
+
+                xTaskCreatePinnedToCore(
+                    TaskRestoreDefaultText,
+                    "restore_text",
+                    4096,
+                    NULL,
+                    1,
+                    NULL,
+                    1
+                );
+
+                Serial.println("[CALENDAR LINK] Required");
+                Serial.print("[CALENDAR LINK] Device Key: ");
+                Serial.println(displayLine3);
+                
+            }
+
             Serial.printf(
                 "[UPLOAD AUDIO] session=%s chunks=%d\n",
                 sessionId.c_str(),
@@ -178,7 +223,9 @@ void TaskUpload(void* param) {
             Serial.printf("[UPLOAD AUDIO] answer=%s\n", answer.c_str());
 
             if (totalChunks > 0 && sessionId.length() > 0) {
-                displayTextPrepareStreaming(answer.c_str());
+                if (!calendarLinkRequired) {
+                    displayTextPrepareStreaming(answer.c_str());
+                }
 
                 String newPath =
                     "/audio/ws/" + sessionId +
@@ -189,7 +236,6 @@ void TaskUpload(void* param) {
                 xStreamBufferReset(s_streambuf_audio);
 
                 wsAudioDone = false;
-
                 xEventGroupSetBits(EventGroupI2S, START_AUDIO_BIT);
             }
         } else {
@@ -198,5 +244,6 @@ void TaskUpload(void* param) {
         }
 
         httpServer.end();
+        SystemBusyEnd();
     }
 }

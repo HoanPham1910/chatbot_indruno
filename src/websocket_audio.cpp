@@ -81,7 +81,7 @@ void task_ws_audio(void* param) {
 
         wsAudioDone = false;
         wsAudioActive = true;
-
+        SystemBusyBegin();
         wsAudio.disconnect();
         wsAudio.begin(SERVER_HOST, SERVER_PORT, path);
         wsAudio.onEvent(onWsAudioEvent);
@@ -96,6 +96,7 @@ void task_ws_audio(void* param) {
         wsAudio.disconnect();
 
         wsAudioActive = false;
+        SystemBusyEnd();
 
         Serial.println("[WS] Session done");
     }

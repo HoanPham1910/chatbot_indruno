@@ -10,15 +10,18 @@ extern const char* ssid;
 extern const char* password;
 extern const char* groqApiKey;
 
+
 // Server
-// #define SERVER_HOST  "192.168.1.9"
-#define SERVER_HOST  "45.76.152.99"
+#define SERVER_HOST  "192.168.1.157"
+// #define SERVER_HOST  "45.76.152.99"
 #define SERVER_PORT  8019
 
 // Event bits
 #define START_RECORD_BIT  BIT0
 #define START_AUDIO_BIT   BIT1
 #define BOOT_BTN          0
+#define TOUCH_PIN         2
+
 #define TAG               "main"
 
 // MIC Config

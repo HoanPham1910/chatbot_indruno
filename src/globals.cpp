@@ -17,6 +17,28 @@ WebSocketsClient     wsAudio;
 volatile bool wsAudioDone   = false;
 volatile bool wsAudioActive = false;
 volatile bool mute_mic      = false;
-
+volatile bool wakeWordDetected = false;
 char wsSessionPath[128] = "/audio/ws/none";
 portMUX_TYPE wsPathMux = portMUX_INITIALIZER_UNLOCKED;
+
+// Phần màn hình ngủ//
+volatile int systemBusyCount = 0;
+volatile uint32_t lastActivityMs = 0;
+
+void SystemBusyBegin()
+{
+    systemBusyCount++;
+}
+
+void SystemBusyEnd()
+{
+    if (systemBusyCount > 0)
+    {
+        systemBusyCount--;
+
+        if (systemBusyCount == 0)
+        {
+            lastActivityMs = millis();
+        }
+    }
+}
