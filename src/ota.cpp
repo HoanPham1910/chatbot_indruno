@@ -13,7 +13,7 @@
 // =====================================================
 // MQTT / EMQX CONFIG
 // =====================================================
-#define OTA_MQTT_HOST      "192.168.1.157"
+#define OTA_MQTT_HOST      "192.168.1.159"
 #define OTA_MQTT_PORT      1883
 #define OTA_TOPIC_PREFIX   "esp32/update/"
 
@@ -48,6 +48,9 @@ extern TaskHandle_t hI2S;
 extern TaskHandle_t hWS;
 extern TaskHandle_t hReminder;
 extern TaskHandle_t hNetwork;
+extern TaskHandle_t hDeviceCmd;
+extern TaskHandle_t hHeartbeat;
+extern TaskHandle_t hRGB;
 
 // =====================================================
 // FUNCTION DECLARE
@@ -466,14 +469,17 @@ static void suspendAllAppTasksForOTA()
     Serial.println();
     Serial.println("========== OTA MODE: SUSPEND ALL APP TASKS ==========");
 
-    suspendTaskSafe(hDisplay,  "display");
-    suspendTaskSafe(hRecord,   "record");
-    suspendTaskSafe(hUpload,   "upload");
-    suspendTaskSafe(hButton,   "button");
-    suspendTaskSafe(hI2S,      "i2s");
-    suspendTaskSafe(hWS,       "websocket");
-    suspendTaskSafe(hReminder, "reminder");
-    suspendTaskSafe(hNetwork,  "network_monitor");
+    suspendTaskSafe(hDisplay,   "display");
+    suspendTaskSafe(hRecord,    "record");
+    suspendTaskSafe(hUpload,    "upload");
+    suspendTaskSafe(hButton,    "button");
+    suspendTaskSafe(hI2S,       "i2s");
+    suspendTaskSafe(hWS,        "websocket");
+    suspendTaskSafe(hReminder,  "reminder");
+    suspendTaskSafe(hDeviceCmd, "device_cmd");
+    suspendTaskSafe(hHeartbeat, "heartbeat");
+    suspendTaskSafe(hRGB,       "rgb");
+    suspendTaskSafe(hNetwork,   "network_monitor");
 
     Serial.println("=====================================================");
     Serial.println();
@@ -535,7 +541,6 @@ void sendHeartbeat(const char* host, int port)
 {
     if (!WiFi.isConnected())
     {
-        Serial.println("[HEARTBEAT] Skip, no WiFi");
         return;
     }
 
@@ -547,9 +552,6 @@ void sendHeartbeat(const char* host, int port)
         ":" +
         String(port) +
         "/api/device/heartbeat";
-
-    Serial.print("[HEARTBEAT] URL = ");
-    Serial.println(url);
 
     http.begin(url);
 
@@ -563,18 +565,12 @@ void sendHeartbeat(const char* host, int port)
         String(deviceKey) +
         "\"}";
 
-    Serial.print("[HEARTBEAT] Payload = ");
-    Serial.println(payload);
-
     int code = http.POST(payload);
 
-    Serial.print("[HEARTBEAT] HTTP CODE = ");
-    Serial.println(code);
-
-    String response = http.getString();
-
-    Serial.print("[HEARTBEAT] RESPONSE = ");
-    Serial.println(response);
+    if (code != 200)
+    {
+        Serial.printf("[HEARTBEAT] Failed code=%d\n", code);
+    }
 
     http.end();
 }

@@ -12,7 +12,6 @@
 #include "opus_encode.h"
 #include "display_text_task.h"
 #include "display_task.h"
-#include "globals.h"
 
 static void TaskRestoreDefaultText(void* param) {
     vTaskDelay(pdMS_TO_TICKS(20000));
@@ -160,9 +159,16 @@ void TaskUpload(void* param) {
 
         HTTPClient httpServer;
 
+        if (!WiFi.isConnected()) {
+            ESP_LOGE(TAG, "WiFi lost before POST");
+            heap_caps_free(body);
+            SystemBusyEnd();
+            continue;
+        }
+
         httpServer.begin("http://" SERVER_HOST ":" + String(SERVER_PORT) + "/ask-audio");
         httpServer.addHeader("Content-Type", "multipart/form-data; boundary=" + boundary);
-        httpServer.setTimeout(45000);
+        httpServer.setTimeout(15000);
 
         int code2 = httpServer.POST(body, totalLen);
 
@@ -170,9 +176,6 @@ void TaskUpload(void* param) {
 
         if (code2 == 200) {
             String resp = httpServer.getString();
-
-            Serial.println("[ASK AUDIO RESP]");
-            Serial.println(resp);
 
             String answer = parseJsonString(resp, "answer");
             String sessionId = parseJsonString(resp, "session_id");

@@ -10,6 +10,7 @@
 //  * File khai báo task ghi âm microphone.
 void recordTask(void* param) {
     const size_t CHUNK_BYTES = 1024;
+    static uint8_t stagingBuf[CHUNK_BYTES];   // buffer tạm, RAM nội bộ, an toàn cho DMA
 
     while (true) {
         xEventGroupWaitBits(
@@ -41,13 +42,16 @@ void recordTask(void* param) {
 
             i2s_read(
                 I2S_NUM_MIC,
-                s_mic_buf + totalBytes,
+                stagingBuf,              // <-- đọc vào RAM nội bộ
                 CHUNK_BYTES,
                 &bytesRead,
                 pdMS_TO_TICKS(100)
             );
 
-            totalBytes += bytesRead;
+            if (bytesRead > 0) {
+                memcpy(s_mic_buf + totalBytes, stagingBuf, bytesRead);  // copy sang PSRAM
+                totalBytes += bytesRead;
+            }
         }
 
         Serial.printf(

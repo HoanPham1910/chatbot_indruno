@@ -39,7 +39,8 @@ void setupI2S() {
         .tx_desc_auto_clear   = false,
     };
 
-    i2s_driver_install(I2S_NUM_MIC, &config_mic, 0, NULL);
+    esp_err_t err = i2s_driver_install(I2S_NUM_MIC, &config_mic, 0, NULL);
+    Serial.printf("[I2S] MIC driver_install: %s (%d)\n", esp_err_to_name(err), err);
 
     i2s_pin_config_t pins_mic = {
         .bck_io_num   = I2S_SCK_MIC,
@@ -48,7 +49,8 @@ void setupI2S() {
         .data_in_num  = I2S_SD_MIC,
     };
 
-    i2s_set_pin(I2S_NUM_MIC, &pins_mic);
+    err = i2s_set_pin(I2S_NUM_MIC, &pins_mic);
+    Serial.printf("[I2S] MIC set_pin: %s (%d)\n", esp_err_to_name(err), err);
 
     i2s_config_t config_audio = {
         .mode                 = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX),
@@ -63,7 +65,8 @@ void setupI2S() {
         .tx_desc_auto_clear   = true,
     };
 
-    i2s_driver_install(I2S_NUM_AUDIO, &config_audio, 0, NULL);
+    err = i2s_driver_install(I2S_NUM_AUDIO, &config_audio, 0, NULL);
+    Serial.printf("[I2S] AUDIO driver_install: %s (%d)\n", esp_err_to_name(err), err);
 
     i2s_pin_config_t pins_audio = {
         .mck_io_num   = I2S_PIN_NO_CHANGE,
@@ -73,9 +76,9 @@ void setupI2S() {
         .data_in_num  = I2S_PIN_NO_CHANGE,
     };
 
-    i2s_set_pin(I2S_NUM_AUDIO, &pins_audio);
+    err = i2s_set_pin(I2S_NUM_AUDIO, &pins_audio);
+    Serial.printf("[I2S] AUDIO set_pin: %s (%d)\n", esp_err_to_name(err), err);
 }
-
 void playBellTone() {
     const int SAMPLE_RATE = 16000;
     const float FREQ_HZ = 1047.0f;

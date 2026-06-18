@@ -11,6 +11,8 @@ uint8_t       s_opus_frame_buf[OPUS_MAX_FRAME_BYTES];
 
 StreamBufferHandle_t s_streambuf_record = NULL;
 StreamBufferHandle_t s_streambuf_audio  = NULL;
+StaticStreamBuffer_t s_streambuf_record_struct;
+StaticStreamBuffer_t s_streambuf_audio_struct;
 EventGroupHandle_t   EventGroupI2S      = NULL;
 WebSocketsClient     wsAudio;
 

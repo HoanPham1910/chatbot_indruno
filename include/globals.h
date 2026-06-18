@@ -6,7 +6,10 @@
 #include "freertos/stream_buffer.h"
 #include "opus.h"
 #include "config.h"
+#include "driver/i2s_std.h"
 
+extern i2s_chan_handle_t g_i2s_rx;
+extern i2s_chan_handle_t g_i2s_tx;
 extern uint8_t*      s_mic_buf;
 extern uint8_t*      s_wav_buff;
 extern OpusDecoder*  s_opus_dec;
@@ -16,6 +19,8 @@ extern volatile int systemBusyCount;
 extern volatile uint32_t lastActivityMs;
 extern StreamBufferHandle_t s_streambuf_record;
 extern StreamBufferHandle_t s_streambuf_audio;
+extern StaticStreamBuffer_t s_streambuf_record_struct;
+extern StaticStreamBuffer_t s_streambuf_audio_struct;
 extern EventGroupHandle_t   EventGroupI2S;
 extern WebSocketsClient     wsAudio;
 

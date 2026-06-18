@@ -18,7 +18,7 @@
 #define TFT_RST   12
 #define TFT_MOSI  46
 #define TFT_SCK    3
-#define TFT_LED    8
+// #define TFT_LED    8
 
 #define IMG_X      60
 #define IMG_Y       0
@@ -559,8 +559,8 @@ void initDisplay() {
         assert(displayMutex);
     }
 
-    pinMode(TFT_LED, OUTPUT);
-    digitalWrite(TFT_LED, HIGH);
+    // pinMode(TFT_LED, OUTPUT);
+    // digitalWrite(TFT_LED, HIGH);
 
     SPI.begin(TFT_SCK, -1, TFT_MOSI, TFT_CS);
     SPI.setFrequency(80000000);
@@ -733,7 +733,7 @@ void startDisplayTask() {
         NULL,
         1,
         &displayTaskHandle,
-        0
+        1
     );
 }
 void displayWakeup()

@@ -7,8 +7,6 @@ volatile bool rgb_recording = false;
 volatile bool rgb_ota = false;
 void TaskRGB(void* pv)
 {
-    HW335_Init();
-
     while(true)
     {
         if(rgb_recording)
@@ -22,7 +20,6 @@ void TaskRGB(void* pv)
 
 void TaskOTA(void* pv)
 {
-    HW335_Init();
 
     while(true)
     {

@@ -6,19 +6,28 @@
 #include "websocket_audio.h"
 #include "display_text_task.h"
 
-
+// =====================================================
+// CONFIG
+// =====================================================
+#define WS_SESSION_TIMEOUT_MS  15000
+#define WS_STALL_TIMEOUT_MS    8000
 
 static int wsAudioChunkIndex = 0;
-//  * File khai báo phần nhận audio từ server qua WebSocket.
+
+// =====================================================
+// SESSION PATH
+// =====================================================
 void setWsSessionPath(const String& path) {
     taskENTER_CRITICAL(&wsPathMux);
-
     strncpy(wsSessionPath, path.c_str(), sizeof(wsSessionPath) - 1);
     wsSessionPath[sizeof(wsSessionPath) - 1] = '\0';
-
     taskEXIT_CRITICAL(&wsPathMux);
 }
-void onWsAudioEvent(WStype_t type, uint8_t* payload, size_t length) {
+
+// =====================================================
+// WS EVENT CALLBACK
+// =====================================================
+static void onWsAudioEvent(WStype_t type, uint8_t* payload, size_t length) {
     switch (type) {
         case WStype_CONNECTED:
             Serial.println("[WS] Connected");
@@ -43,6 +52,7 @@ void onWsAudioEvent(WStype_t type, uint8_t* payload, size_t length) {
                 }
             }
 
+            wsAudioChunkIndex++;
             break;
         }
 
@@ -60,7 +70,16 @@ void onWsAudioEvent(WStype_t type, uint8_t* payload, size_t length) {
             break;
     }
 }
+
+// =====================================================
+// WS AUDIO TASK
+// =====================================================
 void task_ws_audio(void* param) {
+    // Register config ONCE — before any begin() call
+    wsAudio.onEvent(onWsAudioEvent);
+    wsAudio.setReconnectInterval(0);
+    wsAudio.enableHeartbeat(0, 0, 0);
+
     while (true) {
         xEventGroupWaitBits(
             EventGroupI2S,
@@ -81,23 +100,46 @@ void task_ws_audio(void* param) {
 
         wsAudioDone = false;
         wsAudioActive = true;
+        wsAudioChunkIndex = 0;
         SystemBusyBegin();
+
         wsAudio.disconnect();
+        vTaskDelay(pdMS_TO_TICKS(50));
         wsAudio.begin(SERVER_HOST, SERVER_PORT, path);
-        wsAudio.onEvent(onWsAudioEvent);
-        wsAudio.setReconnectInterval(0);
-        wsAudio.enableHeartbeat(0, 0, 0);
+
+        uint32_t sessionStartMs = millis();
+        uint32_t lastDataMs     = sessionStartMs;
+        int      lastChunkCnt   = 0;
 
         while (!wsAudioDone) {
             wsAudio.loop();
+
+            int curChunks = wsAudioChunkIndex;
+            if (curChunks != lastChunkCnt) {
+                lastDataMs   = millis();
+                lastChunkCnt = curChunks;
+            }
+
+            uint32_t now = millis();
+
+            // Overall session timeout
+            if ((now - sessionStartMs) > WS_SESSION_TIMEOUT_MS ||
+                // Stall timeout after receiving at least one chunk
+                (curChunks > 0 && (now - lastDataMs) > WS_STALL_TIMEOUT_MS)) {
+                Serial.printf("[WS] Timeout (chunks=%d)\n", curChunks);
+                wsAudioDone = true;
+                break;
+            }
+
             vTaskDelay(pdMS_TO_TICKS(1));
         }
 
         wsAudio.disconnect();
+        vTaskDelay(pdMS_TO_TICKS(50));
 
         wsAudioActive = false;
         SystemBusyEnd();
 
-        Serial.println("[WS] Session done");
+        Serial.printf("[WS] Done (chunks=%d)\n", wsAudioChunkIndex);
     }
 }

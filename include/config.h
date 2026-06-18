@@ -12,7 +12,7 @@ extern const char* groqApiKey;
 
 
 // Server
-#define SERVER_HOST  "192.168.1.157"
+#define SERVER_HOST  "192.168.1.159"
 // #define SERVER_HOST  "45.76.152.99"
 #define SERVER_PORT  8019
 

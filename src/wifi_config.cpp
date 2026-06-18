@@ -669,7 +669,7 @@ void startNetworkMonitorTask() {
         NULL,
         1,
         NULL,
-        1
+        0
     );
 
     Serial.println("[WIFI RSSI] Monitor started");
