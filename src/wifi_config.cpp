@@ -8,6 +8,7 @@
 #include <HTTPClient.h>
 #include "voice_player.h"
 #include "display_task.h"
+#include "timer_ntp.h"
 
 // =========================================================
 // WiFi NVS config
@@ -470,13 +471,13 @@ static bool connectSavedWiFi(uint32_t timeoutMs = 15000) {
         Serial.println("[WIFI] Connected");
         Serial.print("[WIFI] IP: ");
         Serial.println(ip);
-
+        initTime();
         setText("WiFi đã kết nối", ssid.c_str(), ip.c_str());
 
         wifiBars = getWifiBars(WiFi.RSSI());
         displaySetWifiIcon(true, true);
 
-        startNetworkMonitorTask();
+        // startNetworkMonitorTask();
 
         delay(800);
         return true;

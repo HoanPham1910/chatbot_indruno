@@ -16,6 +16,7 @@ StaticStreamBuffer_t s_streambuf_audio_struct;
 EventGroupHandle_t   EventGroupI2S      = NULL;
 WebSocketsClient     wsAudio;
 
+volatile bool systemInitDone = false;
 volatile bool wsAudioDone   = false;
 volatile bool wsAudioActive = false;
 volatile bool mute_mic      = false;

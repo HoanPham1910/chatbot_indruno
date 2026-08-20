@@ -4,7 +4,11 @@
 #include "globals.h"
 #include "button_task.h"
 #include "display_task.h"
+#include "display_text_task.h"
 #include "HW335.h"
+
+// Auto-stop timeout for wake word triggered recording (ms)
+#define WW_AUTO_STOP_MS  5000
 
 void TaskButton(void* param) {
     pinMode(BOOT_BTN, INPUT_PULLUP);
@@ -14,6 +18,8 @@ void TaskButton(void* param) {
 
     bool lastPressed = false;
     bool recording = false;
+    bool wwTriggered = false;       // true when wake word started this recording
+    uint32_t wwStartMs = 0;         // timestamp when wake word recording started
 
     while (true) {
         bool bootPressed = digitalRead(BOOT_BTN) == LOW;
@@ -22,7 +28,31 @@ void TaskButton(void* param) {
         // Giữ BOOT hoặc chạm touch đều bắt đầu thu
         bool pressed = bootPressed || touchPressed;
 
-        // Nhấn/chạm -> bắt đầu thu âm
+        // === WAKE WORD triggered recording (auto-started by wakeword_fetch_task) ===
+        if (wakeWordDetected && !recording && !pressed) {
+            Serial.println("[WW] Auto-start record");
+            recording = true;
+            wwTriggered = true;
+            wwStartMs = millis();
+            wakeWordDetected = false;  // consume the flag
+        }
+
+        // === Auto-stop for wake word recording ===
+        if (recording && wwTriggered && !pressed) {
+            if (millis() - wwStartMs > WW_AUTO_STOP_MS) {
+                Serial.println("[WW] Auto-stop record (timeout)");
+                rgb_recording = false;
+                xEventGroupClearBits(EventGroupI2S, START_RECORD_BIT);
+
+                clearSetText();
+                displaySetText("", "Đang suy nghĩ ...", "");
+
+                recording = false;
+                wwTriggered = false;
+            }
+        }
+
+        // === BUTTON/TOUCH press -> start recording ===
         if (pressed && !lastPressed && !recording) {
             displayWakeup();
             if (mute_mic) {
@@ -34,11 +64,12 @@ void TaskButton(void* param) {
                 
                 setText("", "Đang thu âm ...", "");
                 recording = true;
+                wwTriggered = false;  // button-triggered, not wake word
             }
         }
 
-        // Thả nút / bỏ chạm -> dừng thu âm
-        else if (!pressed && lastPressed && recording) {
+        // === BUTTON/TOUCH release -> stop recording ===
+        else if (!pressed && lastPressed && recording && !wwTriggered) {
             Serial.println("[BTN/TOUCH] Stop record");
             rgb_recording = false;
             xEventGroupClearBits(EventGroupI2S, START_RECORD_BIT);

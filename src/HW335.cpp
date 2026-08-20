@@ -2,7 +2,7 @@
 #include <Arduino.h>
 #include <Adafruit_NeoPixel.h>
 
-#define HW335_PIN         8
+#define HW335_PIN         41
 #define HW335_NUMPIXELS   3
 
 static Adafruit_NeoPixel pixels(

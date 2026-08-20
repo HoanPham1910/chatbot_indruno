@@ -7,31 +7,22 @@ extern TaskHandle_t displayTaskHandle;
 
 void initDisplay();
 void startDisplayTask();
+void startSleepRotateTask();
 void TaskDisplayAvatar(void* pv);
 
 void displaySetVideoPlaying(bool enable);
 
-void displaySetText(
-    const char* line1,
-    const char* line2,
-    const char* line3
-);
-
-void setText(
-    const char* line1,
-    const char* line2,
-    const char* line3
-);
-
+void displaySetText(const char* line1, const char* line2, const char* line3);
+void setText(const char* line1, const char* line2, const char* line3);
 void clearSetText();
 
 void displaySetWifiIcon(bool visible, bool connected);
 
-// ============================
-// LCD Sleep / Wakeup
-// ============================
 void displaySleep();
 void displayWakeup();
 void switchToNormalMode();
 void switchToClockMode();
+void displaySleepText(const char* txt);
+void toggleSleepScreen();
+
 #endif

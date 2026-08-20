@@ -23,7 +23,7 @@ extern StaticStreamBuffer_t s_streambuf_record_struct;
 extern StaticStreamBuffer_t s_streambuf_audio_struct;
 extern EventGroupHandle_t   EventGroupI2S;
 extern WebSocketsClient     wsAudio;
-
+extern volatile bool systemInitDone;
 extern volatile bool wakeWordDetected;
 extern volatile bool wsAudioDone;
 extern volatile bool wsAudioActive;

@@ -13,7 +13,7 @@
 // =====================================================
 // MQTT / EMQX CONFIG
 // =====================================================
-#define OTA_MQTT_HOST      "192.168.1.159"
+#define OTA_MQTT_HOST      "192.168.1.39"
 #define OTA_MQTT_PORT      1883
 #define OTA_TOPIC_PREFIX   "esp32/update/"
 
@@ -51,6 +51,8 @@ extern TaskHandle_t hNetwork;
 extern TaskHandle_t hDeviceCmd;
 extern TaskHandle_t hHeartbeat;
 extern TaskHandle_t hRGB;
+extern TaskHandle_t hWWFeed;
+extern TaskHandle_t hWWFetch;
 
 // =====================================================
 // FUNCTION DECLARE
@@ -477,9 +479,9 @@ static void suspendAllAppTasksForOTA()
     suspendTaskSafe(hWS,        "websocket");
     suspendTaskSafe(hReminder,  "reminder");
     suspendTaskSafe(hDeviceCmd, "device_cmd");
-    suspendTaskSafe(hHeartbeat, "heartbeat");
+    // suspendTaskSafe(hHeartbeat, "heartbeat");
     suspendTaskSafe(hRGB,       "rgb");
-    suspendTaskSafe(hNetwork,   "network_monitor");
+    // suspendTaskSafe(hNetwork,   "network_monitor");
 
     Serial.println("=====================================================");
     Serial.println();

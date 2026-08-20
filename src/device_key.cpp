@@ -243,4 +243,3 @@ bool checkDeviceCommand(const char* serverHost, uint16_t serverPort)
     return true;
 }
 
-
