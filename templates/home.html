@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trang chủ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="/static/css/upload.css" />
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module">
+    import { createElement as h, useState, useEffect, Fragment } from "https://esm.sh/react@18";
+    import { createRoot } from "https://esm.sh/react-dom@18/client";
+
+    function Sidebar({ open, onClose }) {
+      return h(Fragment, null,
+        h("div", { className: `sidebar-overlay ${open ? "show" : ""}`, onClick: onClose }),
+        h("aside", { className: `sidebar ${open ? "open" : ""}` },
+          h("div", { className: "sidebar-title" }, "Chức năng"),
+          h("div", { className: "mode-tabs" },
+            h("a", { className: "mode-tab active", href: "/calendar-upload" },
+              h("span", null, "📅"), h("span", null, "Nạp lịch trình")
+            ),
+            h("a", { className: "mode-tab", href: "/documents-upload" },
+              h("span", null, "📚"), h("span", null, "Nạp data chatbot")
+            ),
+            h("a", { className: "mode-tab", href: "/firmware-update" },
+              h("span", null, "⬆️"), h("span", null, "Cập nhật firmware mới")
+            ),
+          )
+        )
+      );
+    }
+
+    function Topbar({ user, onLogout, sidebarOpen, setSidebarOpen }) {
+      return h("header", { className: "topbar" },
+        h("div", { className: "brand-left" },
+          h("button", { className: "menu-btn", type: "button", onClick: () => setSidebarOpen(!sidebarOpen), "aria-label": "Mở menu" }),
+          h("div", { className: "brand" },
+            h("svg", { width: "22", height: "22", viewBox: "0 0 40 40", fill: "none" },
+              h("rect", { x: "4", y: "8", width: "32", height: "26", rx: "3", stroke: "#4F6CFF", strokeWidth: "2.5" }),
+              h("path", { d: "M4 14h32", stroke: "#4F6CFF", strokeWidth: "2.5" }),
+              h("rect", { x: "10", y: "20", width: "6", height: "6", rx: "1", fill: "#4F6CFF", opacity: ".5" }),
+              h("rect", { x: "20", y: "20", width: "6", height: "6", rx: "1", fill: "#4F6CFF" }),
+            ),
+            h("a", { className: "brand-home-link", href: "/app" }, "Trang chủ"),
+          )
+        ),
+        h("div", { className: "user-info" },
+          h("img", { src: user.picture, alt: user.name, className: "avatar" }),
+          h("div", { className: "user-meta" },
+            h("span", { className: "user-name" }, user.name),
+            h("span", { className: "user-email" }, user.email),
+          ),
+          h("button", { className: "logout-btn", onClick: onLogout }, "Đăng xuất"),
+        )
+      );
+    }
+
+    function App() {
+      const [user, setUser] = useState(null);
+      const [sidebarOpen, setSidebarOpen] = useState(false);
+
+      useEffect(() => {
+        fetch("/api/me")
+          .then(r => r.json())
+          .then(data => {
+            if (!data.logged_in) { window.location.href = "/"; return; }
+            setUser({
+              name: data.name,
+              email: data.email,
+              picture: data.picture,
+              device_key: data.device_key || data.device_id || "",
+            });
+          })
+          .catch(console.error);
+      }, []);
+
+      const logout = () => { window.location.href = "/logout"; };
+
+      const handleUnlink = async () => {
+        try {
+          const res = await fetch("/device/unlink", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ device_key: user.device_key }),
+          });
+          const data = await res.json();
+          if (data.success) alert("Đã gửi yêu cầu hủy liên kết");
+          else alert(data.message || "Lỗi");
+        } catch (err) {
+          console.error(err);
+          alert("Không kết nối được server");
+        }
+      };
+
+      if (!user) {
+        return h("div", {
+          style: { minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "18px", fontWeight: "600" }
+        }, "Loading...");
+      }
+
+      return h("div", { className: "screen upload-screen home-screen" },
+        h(Topbar, { user, onLogout: logout, sidebarOpen, setSidebarOpen }),
+        h(Sidebar, { open: sidebarOpen, onClose: () => setSidebarOpen(false) }),
+        h("main", { className: "content-area" },
+          h("div", { className: "main-content" },
+            h("div", { className: "home-card" },
+              h("div", { className: "home-title" }, `Xin chào, ${user.name}`),
+              h("div", { className: "home-subtitle" }, "Đây là trang chủ quản lý thiết bị. Bấm nút menu bên trái để mở chức năng."),
+              user.device_key && h("div", { className: "device-row" },
+                h("div", { className: "device-pill" }, `🔑 Mã Thiết bị: ${user.device_key}`),
+                h("button", { className: "unlink-btn", onClick: handleUnlink }, "Hủy liên kết"),
+              ),
+            )
+          )
+        )
+      );
+    }
+
+    createRoot(document.getElementById("root")).render(h(App, null));
+  </script>
+</body>
+</html>

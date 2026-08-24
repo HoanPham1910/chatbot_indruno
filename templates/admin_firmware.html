@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Firmware</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f0f2f5;
+      color: #1a1a2e;
+    }
+
+    /* ── Topbar ── */
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      height: 56px;
+      background: #1a1a2e;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.35);
+    }
+    .brand-left { display: flex; align-items: center; gap: 12px; }
+    .menu-btn {
+      width: 32px; height: 32px; border: none; background: transparent;
+      cursor: pointer; position: relative; flex-shrink: 0;
+    }
+    .menu-btn::before, .menu-btn::after,
+    .menu-btn span {
+      content: "";
+      display: block;
+      width: 22px; height: 2px;
+      background: #e2e8f0;
+      border-radius: 2px;
+      position: absolute; left: 5px;
+      transition: transform .25s;
+    }
+    .menu-btn::before { top: 9px; }
+    .menu-btn span    { top: 15px; }
+    .menu-btn::after  { top: 21px; }
+    .brand { font-size: 15px; font-weight: 700; letter-spacing: .5px; color: #e2e8f0; }
+    .brand-home-link { color: inherit; text-decoration: none; }
+    .user-info { display: flex; align-items: center; gap: 14px; }
+    .user-name  { font-size: 13px; color: #94a3b8; }
+    .logout-btn {
+      font-size: 13px; color: #f87171; text-decoration: none;
+      padding: 5px 12px; border: 1px solid #f87171; border-radius: 6px;
+      transition: background .2s, color .2s;
+    }
+    .logout-btn:hover { background: #f87171; color: #fff; }
+
+    /* ── Sidebar overlay ── */
+    .sidebar-overlay {
+      display: none; position: fixed; inset: 0; z-index: 150;
+      background: rgba(0,0,0,.45);
+    }
+    .sidebar-overlay.show { display: block; }
+
+    /* ── Sidebar ── */
+    .sidebar {
+      position: fixed; top: 0; left: -260px; bottom: 0; width: 260px; z-index: 200;
+      background: #1a1a2e;
+      transition: left .28s ease;
+      padding-top: 70px;
+      box-shadow: 2px 0 16px rgba(0,0,0,.4);
+    }
+    .sidebar.open { left: 0; }
+    .sidebar-title {
+      font-size: 11px; font-weight: 700; letter-spacing: 1px;
+      text-transform: uppercase; color: #475569;
+      padding: 0 20px 12px;
+    }
+    .mode-tabs { display: flex; flex-direction: column; gap: 4px; padding: 0 12px; }
+    .mode-tab {
+      display: block; padding: 10px 14px; border-radius: 8px;
+      font-size: 14px; color: #94a3b8;
+      text-decoration: none; transition: background .2s, color .2s;
+    }
+    .mode-tab:hover  { background: rgba(255,255,255,.06); color: #e2e8f0; }
+    .mode-tab.active { background: rgba(99,102,241,.18); color: #818cf8; font-weight: 600; }
+
+    /* ── Content ── */
+    .content-area {
+      margin-top: 56px;
+      padding: 28px 20px;
+      min-height: calc(100vh - 56px);
+    }
+    .main-content { max-width: 620px; margin: 0 auto; }
+
+    .section-header { margin-bottom: 22px; }
+    .section-header h2 { font-size: 22px; font-weight: 700; color: #1e293b; }
+    .section-header p  { font-size: 14px; color: #64748b; margin-top: 4px; }
+
+    /* ── Card ── */
+    .home-card {
+      background: #fff;
+      border-radius: 14px;
+      padding: 24px;
+      box-shadow: 0 2px 12px rgba(0,0,0,.07);
+    }
+
+    /* ── Tab bar ── */
+    .fw-tab-bar {
+      display: flex; gap: 8px;
+      background: #f1f5f9;
+      border-radius: 10px;
+      padding: 5px;
+      margin-bottom: 22px;
+    }
+    .fw-tab {
+      flex: 1; padding: 9px 0;
+      border: none; border-radius: 8px;
+      background: transparent;
+      font-size: 13px; font-weight: 500;
+      color: #64748b; cursor: pointer;
+      transition: background .2s, color .2s;
+    }
+    .fw-tab.active { background: #fff; color: #4f46e5; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+    .fw-tab:hover:not(.active) { color: #334155; }
+
+    /* ── Form fields ── */
+    .firmware-label {
+      display: block;
+      font-size: 13px; font-weight: 600; color: #374151;
+      margin-bottom: 6px; margin-top: 16px;
+    }
+    .firmware-input {
+      display: block; width: 100%;
+      padding: 10px 13px;
+      border: 1.5px solid #e2e8f0;
+      border-radius: 8px;
+      font-size: 14px; color: #1e293b;
+      background: #f8fafc;
+      outline: none;
+      transition: border-color .2s;
+    }
+    .firmware-input:focus { border-color: #6366f1; background: #fff; }
+    .firmware-input[type="file"] { cursor: pointer; }
+
+    /* ── Pills ── */
+    .device-pill {
+      display: inline-block; margin-top: 10px;
+      padding: 5px 12px; border-radius: 20px;
+      background: #ede9fe; color: #6d28d9;
+      font-size: 13px; font-weight: 500;
+    }
+
+    /* ── Messages ── */
+    .error-msg {
+      padding: 10px 14px; border-radius: 8px;
+      font-size: 13px; font-weight: 500;
+      background: #f0fdf4; color: #166534;
+      border: 1px solid #bbf7d0;
+    }
+    .error-msg.warn { background: #fff7ed; color: #9a3412; border-color: #fed7aa; }
+
+    /* ── OTA Progress ── */
+    .ota-progress-header {
+      display: flex; justify-content: space-between;
+      font-size: 13px; font-weight: 600; color: #374151;
+      margin-bottom: 8px;
+    }
+    .ota-track {
+      height: 8px; border-radius: 99px;
+      background: #e2e8f0; overflow: hidden;
+    }
+    .ota-bar {
+      height: 100%; border-radius: 99px;
+      background: linear-gradient(90deg, #6366f1, #818cf8);
+      transition: width .4s ease;
+    }
+    .ota-message {
+      font-size: 12px; color: #64748b; margin-top: 6px;
+    }
+
+    /* ── Upload button ── */
+    .upload-btn {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 100%; padding: 12px;
+      border: none; border-radius: 10px;
+      background: linear-gradient(135deg, #6366f1, #818cf8);
+      color: #fff; font-size: 15px; font-weight: 600;
+      cursor: pointer; transition: opacity .2s, transform .1s;
+    }
+    .upload-btn:hover:not(:disabled) { opacity: .9; transform: translateY(-1px); }
+    .upload-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+    /* ── Spinner ── */
+    .spinner {
+      display: inline-block;
+      width: 15px; height: 15px;
+      border: 2px solid rgba(255,255,255,.35);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="module">
+    import { createElement as h, useState, useEffect, Fragment } from "https://esm.sh/react@18";
+    import { createRoot } from "https://esm.sh/react-dom@18/client";
+
+    // ─── Sidebar ────────────────────────────────────────────────
+    function Sidebar({ open, onClose }) {
+      return h(Fragment, null,
+        h("div", {
+          className: `sidebar-overlay ${open ? "show" : ""}`,
+          onClick: onClose
+        }),
+        h("aside", { className: `sidebar ${open ? "open" : ""}` },
+          h("div", { className: "sidebar-title" }, "Quản trị hệ thống"),
+          h("div", { className: "mode-tabs" },
+            h("a", { className: "mode-tab active", href: "/admin" }, "⬆️ Nạp Firmware"),
+            h("a", { className: "mode-tab", href: "/admin/device" }, "📊 Quản lý thiết bị")
+          )
+        )
+      );
+    }
+
+    // ─── Topbar ─────────────────────────────────────────────────
+    function Topbar({ sidebarOpen, setSidebarOpen }) {
+      return h("header", { className: "topbar" },
+        h("div", { className: "brand-left" },
+          h("button", {
+            className: "menu-btn",
+            onClick: () => setSidebarOpen(!sidebarOpen)
+          }, h("span", null)),
+          h("div", { className: "brand" },
+            h("a", { href: "/admin", className: "brand-home-link" }, "ADMIN PANEL")
+          )
+        ),
+        h("div", { className: "user-info" },
+          h("div", { className: "user-meta" },
+            h("span", { className: "user-name" }, "Admin")
+          ),
+          h("a", { href: "/admin/logout", className: "logout-btn" }, "Đăng xuất")
+        )
+      );
+    }
+
+    // ─── App ────────────────────────────────────────────────────
+    function AdminFirmwareApp() {
+      const [sidebarOpen, setSidebarOpen] = useState(false);
+      const [activeTab, setActiveTab]     = useState("global");
+
+      // Global
+      const [version, setVersion]         = useState("");
+      const [firmwareFile, setFirmwareFile] = useState(null);
+      const [message, setMessage]         = useState("");
+      const [uploading, setUploading]     = useState(false);
+
+      // Device
+      const [deviceKey, setDeviceKey]                 = useState("");
+      const [deviceFirmwareFile, setDeviceFirmwareFile] = useState(null);
+      const [deviceMessage, setDeviceMessage]         = useState("");
+      const [deviceUploading, setDeviceUploading]     = useState(false);
+      const [deviceOtaStatus, setDeviceOtaStatus]     = useState({
+        status: "idle", progress: 0, message: "Chưa có trạng thái"
+      });
+
+      const uploadFirmware = async () => {
+        if (!version.trim()) { alert("Vui lòng nhập version"); return; }
+        if (!firmwareFile)   { alert("Vui lòng chọn file firmware .bin"); return; }
+        setUploading(true); setMessage("");
+        try {
+          const formData = new FormData();
+          formData.append("version", version.trim());
+          formData.append("firmware", firmwareFile);
+          const res  = await fetch("/api/admin/firmware/upload", { method: "POST", body: formData });
+          const data = await res.json();
+          if (!res.ok || !data.success) throw new Error(data.message || "Upload firmware thất bại");
+          setMessage(`✅ Upload firmware thành công: ${data.version}`);
+          setVersion(""); setFirmwareFile(null);
+          const fi = document.getElementById("admin-firmware-file");
+          if (fi) fi.value = "";
+        } catch (err) { setMessage("⚠ " + err.message); }
+        setUploading(false);
+      };
+
+      const fetchDeviceOTAStatus = async (key) => {
+        if (!key?.trim()) return;
+        try {
+          const cleanKey = key.trim().toUpperCase();
+          const res = await fetch(
+            `/api/firmware/status?device_key=${encodeURIComponent(cleanKey)}`,
+            { method: "GET", headers: { "x-device-key": cleanKey } }
+          );
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.success && data.data) {
+            setDeviceOtaStatus({
+              status:   data.data.status   || "idle",
+              progress: data.data.progress || 0,
+              message:  data.data.message  || "Chưa có trạng thái"
+            });
+          }
+        } catch (err) { console.error("Device OTA status error:", err); }
+      };
+
+      const uploadFirmwareToDevice = async () => {
+        if (!deviceKey.trim())     { alert("Vui lòng nhập mã thiết bị"); return; }
+        if (!deviceFirmwareFile)   { alert("Vui lòng chọn file firmware .bin"); return; }
+        const cleanDeviceKey = deviceKey.trim().toUpperCase();
+        setDeviceUploading(true); setDeviceMessage("");
+        setDeviceOtaStatus({ status: "uploading", progress: 0, message: "Đang upload firmware..." });
+        try {
+          const formData = new FormData();
+          formData.append("device_key", cleanDeviceKey);
+          formData.append("firmware", deviceFirmwareFile);
+          const res  = await fetch("/api/admin/firmware/upload-device", { method: "POST", body: formData });
+          const data = await res.json();
+          if (!res.ok || !data.success) throw new Error(data.message || "Nạp firmware thất bại");
+          setDeviceMessage(`✅ Đã gửi lệnh OTA cho thiết bị ${data.device_key}`);
+          setDeviceOtaStatus({ status: "sent", progress: 0, message: "Đã gửi lệnh OTA" });
+          fetchDeviceOTAStatus(cleanDeviceKey);
+        } catch (err) {
+          setDeviceMessage("⚠ " + err.message);
+          setDeviceOtaStatus({ status: "error", progress: 0, message: err.message });
+        }
+        setDeviceUploading(false);
+      };
+
+      useEffect(() => {
+        if (activeTab !== "device" || !deviceKey.trim()) return;
+        const timer = setInterval(() => fetchDeviceOTAStatus(deviceKey), 1000);
+        return () => clearInterval(timer);
+      }, [activeTab, deviceKey]);
+
+      // ── render ──
+      return h("div", { className: "screen upload-screen" },
+        h(Topbar, { sidebarOpen, setSidebarOpen }),
+        h(Sidebar, { open: sidebarOpen, onClose: () => setSidebarOpen(false) }),
+
+        h("main", { className: "content-area" },
+          h("div", { className: "main-content" },
+
+            h("div", { className: "section-header" },
+              h("h2", null, "Admin Firmware"),
+              h("p",  null, "Upload và nạp firmware cho thiết bị")
+            ),
+
+            h("div", { className: "home-card" },
+
+              // Tab bar
+              h("div", { className: "fw-tab-bar" },
+                h("button", {
+                  className: `fw-tab ${activeTab === "global" ? "active" : ""}`,
+                  onClick: () => setActiveTab("global")
+                }, "⬆️ Upload firmware global"),
+                h("button", {
+                  className: `fw-tab ${activeTab === "device" ? "active" : ""}`,
+                  onClick: () => setActiveTab("device")
+                }, "📱 Nạp firmware theo thiết bị")
+              ),
+
+              // ── Global tab ──
+              activeTab === "global" && h("div", null,
+                h("label", { className: "firmware-label" }, "Phiên bản firmware"),
+                h("input", {
+                  className: "firmware-input",
+                  type: "text",
+                  placeholder: "Ví dụ: v1.0.3 hoặc test_moi",
+                  value: version,
+                  onChange: e => setVersion(e.target.value)
+                }),
+
+                h("label", { className: "firmware-label" }, "File firmware .bin"),
+                h("input", {
+                  id: "admin-firmware-file",
+                  className: "firmware-input",
+                  type: "file",
+                  accept: ".bin",
+                  onChange: e => setFirmwareFile(e.target.files[0] || null)
+                }),
+
+                firmwareFile && h("div", { className: "device-pill" }, `📦 ${firmwareFile.name}`),
+
+                message && h("div", {
+                  className: `error-msg${message.startsWith("⚠") ? " warn" : ""}`,
+                  style: { marginTop: "14px" }
+                }, message),
+
+                h("button", {
+                  className: "upload-btn",
+                  style: { marginTop: "18px" },
+                  disabled: uploading,
+                  onClick: uploadFirmware
+                }, uploading
+                  ? h(Fragment, null, h("span", { className: "spinner" }), " Đang upload...")
+                  : "⬆ Upload firmware"
+                )
+              ),
+
+              // ── Device tab ──
+              activeTab === "device" && h("div", null,
+                h("label", { className: "firmware-label" }, "Mã thiết bị"),
+                h("input", {
+                  className: "firmware-input",
+                  type: "text",
+                  placeholder: "Ví dụ: 4EKCQN8K6Y6H",
+                  value: deviceKey,
+                  onChange: e => setDeviceKey(e.target.value)
+                }),
+
+                h("label", { className: "firmware-label" }, "File firmware .bin"),
+                h("input", {
+                  id: "device-firmware-file",
+                  className: "firmware-input",
+                  type: "file",
+                  accept: ".bin",
+                  onChange: e => setDeviceFirmwareFile(e.target.files[0] || null)
+                }),
+
+                deviceFirmwareFile && h("div", { className: "device-pill" }, `📦 ${deviceFirmwareFile.name}`),
+
+                deviceMessage && h("div", {
+                  className: `error-msg${deviceMessage.startsWith("⚠") ? " warn" : ""}`,
+                  style: { marginTop: "14px" }
+                }, deviceMessage),
+
+                // OTA Progress
+                h("div", { style: { marginTop: "16px" } },
+                  h("div", { className: "ota-progress-header" },
+                    h("span", null, "Tiến trình OTA"),
+                    h("span", null, `${deviceOtaStatus.progress || 0}%`)
+                  ),
+                  h("div", { className: "ota-track" },
+                    h("div", {
+                      className: "ota-bar",
+                      style: { width: `${deviceOtaStatus.progress || 0}%` }
+                    })
+                  ),
+                  h("div", { className: "ota-message" }, deviceOtaStatus.message)
+                ),
+
+                h("button", {
+                  className: "upload-btn",
+                  style: { marginTop: "18px" },
+                  disabled: deviceUploading,
+                  onClick: uploadFirmwareToDevice
+                }, deviceUploading
+                  ? h(Fragment, null, h("span", { className: "spinner" }), " Đang nạp...")
+                  : "Nạp firmware"
+                )
+              )
+            )
+          )
+        )
+      );
+    }
+
+    createRoot(document.getElementById("root")).render(h(AdminFirmwareApp));
+  </script>
+</body>
+</html>

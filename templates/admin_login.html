@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>Admin Login</title>
+  <link rel="stylesheet" href="/static/css/upload.css" />
+</head>
+<body>
+  <div class="screen upload-screen">
+    <main class="content-area">
+      <div class="main-content">
+        <div class="home-card">
+          <h2>Admin Firmware</h2>
+
+          {% if error %}
+            <div class="error-msg">{{ error }}</div>
+          {% endif %}
+
+          <form method="POST" action="/admin/login">
+            <label class="firmware-label">Mật khẩu admin</label>
+            <input
+              class="firmware-input"
+              type="password"
+              name="password"
+              placeholder="Nhập mật khẩu"
+            />
+
+            <button class="upload-btn" style="margin-top:18px;">
+              Đăng nhập
+            </button>
+          </form>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

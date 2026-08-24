@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cập nhật firmware mới</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+  <link rel="stylesheet" href="/static/css/upload.css" />
+</head>
+<body>
+<div id="root"></div>
+<script type="module">
+  import { h, render } from 'https://esm.sh/preact@10';
+  import { useState, useEffect } from 'https://esm.sh/preact@10/hooks';
+  import { html } from 'https://esm.sh/htm@3/preact';
+
+  function Sidebar({ open, onClose }) {
+    return html`
+      <>
+        <div class=${`sidebar-overlay ${open ? "show" : ""}`} onClick=${onClose}></div>
+        <aside class=${`sidebar ${open ? "open" : ""}`}>
+          <div class="sidebar-title">Chức năng</div>
+          <div class="mode-tabs">
+            <a class="mode-tab" href="/calendar-upload">📅 Nạp lịch trình</a>
+            <a class="mode-tab" href="/documents-upload">📚 Nạp data chatbot</a>
+            <a class="mode-tab active" href="/firmware-update">⬆️ Cập nhật firmware mới</a>
+          </div>
+        </aside>
+      </>
+    `;
+  }
+
+  function Topbar({ user, onLogout, sidebarOpen, setSidebarOpen }) {
+    return html`
+      <header class="topbar">
+        <div class="brand-left">
+          <button class="menu-btn" type="button" onClick=${() => setSidebarOpen(!sidebarOpen)} aria-label="Mở menu"></button>
+          <div class="brand">
+            <svg width="22" height="22" viewBox="0 0 40 40" fill="none">
+              <rect x="4" y="8" width="32" height="26" rx="3" stroke="#4F6CFF" stroke-width="2.5"/>
+              <path d="M4 14h32" stroke="#4F6CFF" stroke-width="2.5"/>
+              <rect x="10" y="20" width="6" height="6" rx="1" fill="#4F6CFF" opacity=".5"/>
+              <rect x="20" y="20" width="6" height="6" rx="1" fill="#4F6CFF"/>
+            </svg>
+            <a class="brand-home-link" href="/app">TRANG CHỦ</a>
+          </div>
+        </div>
+        <div class="user-info">
+          <img src=${user.picture} alt=${user.name} class="avatar"/>
+          <div class="user-meta">
+            <span class="user-name">${user.name}</span>
+            <span class="user-email">${user.email}</span>
+          </div>
+          <button class="logout-btn" onClick=${onLogout}>Đăng xuất</button>
+        </div>
+      </header>
+    `;
+  }
+
+  function App() {
+    const [user, setUser] = useState(null);
+    const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [selectedFirmwareId, setSelectedFirmwareId] = useState("");
+    const [firmwareOptions, setFirmwareOptions] = useState([{ value: "", label: "-- Chọn bản firmware --" }]);
+    const [message, setMessage] = useState("");
+    const [uploading, setUploading] = useState(false);
+    const [otaStatus, setOtaStatus] = useState({ status: "idle", progress: 0, message: "" });
+
+    useEffect(() => {
+      fetch("/api/me")
+        .then(r => r.json())
+        .then(data => {
+          if (!data.logged_in) { window.location.href = "/"; return; }
+          const currentUser = {
+            name: data.name,
+            email: data.email,
+            picture: data.picture,
+            device_key: data.device_key || data.device_id || "",
+          };
+          setUser(currentUser);
+          return fetch("/api/firmware/versions", {
+            headers: { "x-user-email": currentUser.email, "x-device-key": currentUser.device_key || "" },
+          });
+        })
+        .then(res => res ? res.json() : null)
+        .then(data => {
+          if (!data || !data.success) return;
+          setFirmwareOptions([
+            { value: "", label: "-- Chọn bản firmware --" },
+            ...data.versions.map(fw => ({ value: fw.id, label: fw.version || "No version" })),
+          ]);
+        })
+        .catch(console.error);
+    }, []);
+
+    useEffect(() => {
+      if (!user || !user.device_key) return;
+      const timer = setInterval(async () => {
+        try {
+          const res = await fetch("/api/firmware/status", {
+            headers: { "x-user-email": user.email, "x-device-key": user.device_key },
+          });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.success && data.data) setOtaStatus(data.data);
+        } catch (err) { console.error(err); }
+      }, 1000);
+      return () => clearInterval(timer);
+    }, [user]);
+
+    const logout = () => { window.location.href = "/logout"; };
+
+    const sendOTA = async () => {
+      if (!selectedFirmwareId) { alert("Vui lòng chọn bản firmware"); return; }
+      setUploading(true);
+      setMessage("");
+      try {
+        const res = await fetch("/api/firmware/send-ota", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-user-email": user.email, "x-device-key": user.device_key || "" },
+          body: JSON.stringify({ firmware_id: selectedFirmwareId, device_key: user.device_key || "" }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || "Gửi OTA thất bại");
+        setMessage("✅ Đã gửi lệnh OTA cho thiết bị");
+        setOtaStatus({ status: "sent", progress: 0, message: "Đã gửi lệnh OTA" });
+      } catch (err) {
+        if (otaStatus.progress >= 100 || otaStatus.status === "success") { setMessage(""); return; }
+        setMessage("⚠ " + err.message);
+      }
+      setUploading(false);
+    };
+
+    if (!user) return html`
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">
+        Loading...
+      </div>
+    `;
+
+    return html`
+      <div class="screen upload-screen">
+        <${Topbar} user=${user} onLogout=${logout} sidebarOpen=${sidebarOpen} setSidebarOpen=${setSidebarOpen}/>
+        <${Sidebar} open=${sidebarOpen} onClose=${() => setSidebarOpen(false)}/>
+        <main class="content-area">
+          <div class="main-content">
+            <div class="section-header">
+              <h2>Cập nhật phiên bản mới cho Chatbot</h2>
+              ${user.device_key && html`<div class="device-pill">🔑 Mã Thiết bị: ${user.device_key}</div>`}
+            </div>
+            <div class="home-card">
+              <label class="firmware-label">Phiên bản firmware</label>
+              <select class="firmware-input" value=${selectedFirmwareId} onChange=${e => setSelectedFirmwareId(e.target.value)}>
+                ${firmwareOptions.map(item => html`<option key=${item.value} value=${item.value}>${item.label}</option>`)}
+              </select>
+
+              ${message && html`<div class="error-msg" style="margin-top:14px">${message}</div>`}
+
+              <div style="margin-top:16px">
+                <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:6px">
+                  <span>Đang tải ...</span>
+                  <span>${otaStatus.progress || 0}%</span>
+                </div>
+                <div style="width:100%;height:12px;background:#e5e7eb;border-radius:999px;overflow:hidden">
+                  <div style=${"width:" + (otaStatus.progress || 0) + "%;height:100%;background:#4F6CFF;transition:width 0.3s ease"}></div>
+                </div>
+                <div style="margin-top:8px;font-size:14px;color:#555">${otaStatus.message || "Chưa có trạng thái"}</div>
+              </div>
+
+              <button class="upload-btn" style="margin-top:18px" disabled=${uploading} onClick=${sendOTA}>
+                ${uploading ? "Đang tải ..." : "Tải xuống"}
+              </button>
+            </div>
+          </div>
+        </main>
+      </div>
+    `;
+  }
+
+  render(html`<${App} />`, document.getElementById("root"));
+</script>
+</body>
+</html>

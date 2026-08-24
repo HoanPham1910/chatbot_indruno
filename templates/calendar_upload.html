@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lịch Công Tác</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/upload.css" />
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module">
+    import { h, render, Component } from 'https://esm.sh/preact@10';
+    import { useState, useCallback, useEffect } from 'https://esm.sh/preact@10/hooks';
+    import { html } from 'https://esm.sh/htm@3/preact';
+
+    const PAGE_CONFIG = {
+      key: "calendar",
+      brand: "Lịch Công Tác",
+      title: "Tải lên lịch công tác",
+      description: "Chọn file lịch công tác để AI trích xuất và tạo Google Calendar",
+      dropHint: "Hỗ trợ: PDF lịch trình. Nếu cần Excel/Word thì backend cần bổ sung parser.",
+      uploadText: "Gửi lịch công tác",
+      uploadingText: "Đang tạo lịch...",
+      historyTitle: "File lịch trình đã tải lên",
+      emptyText: "Chưa có file lịch trình nào.",
+      uploadUrl: "/api/calendar/upload",
+      filesUrl: "/api/calendar/files",
+      deleteUrl: (file) => `/api/calendar/files/${encodeURIComponent(file.filename)}`,
+      allowTypes: [".pdf"],
+      successTitle: "Tải lịch trình thành công",
+      successSub: (result) => `Đã tạo ${result.created || 0} lịch, lỗi ${result.failed || 0} mục.`,
+    };
+
+    const API_BASE = "";
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+      return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    }
+
+    function fileIcon(name) {
+      const ext = name.split(".").pop().toLowerCase();
+      const map = { xlsx: "📊", xls: "📊", docx: "📝", doc: "📝", pdf: "📄", txt: "📃" };
+      return map[ext] || "📎";
+    }
+
+    function useFileUpload(user, config) {
+      const [files, setFiles] = useState([]);
+      const [dragging, setDragging] = useState(false);
+      const [uploading, setUploading] = useState(false);
+      const [uploaded, setUploaded] = useState(false);
+      const [uploadError, setUploadError] = useState(null);
+      const [history, setHistory] = useState([]);
+      const [loadingHistory, setLoadingHistory] = useState(false);
+      const [uploadResult, setUploadResult] = useState(null);
+
+      const ALLOWED_MIME = [
+        "application/pdf",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "text/plain",
+      ];
+
+      const encodeHeader = (str) => btoa(unescape(encodeURIComponent(str || "")));
+
+      const isAllowedFile = (file) => {
+        const name = file.name.toLowerCase();
+        return ALLOWED_MIME.includes(file.type) || config.allowTypes.some((ext) => name.endsWith(ext));
+      };
+
+      const fetchHistory = useCallback(async () => {
+        if (!user) return;
+        setLoadingHistory(true);
+        try {
+          const res = await fetch(`${API_BASE}${config.filesUrl}`, {
+            headers: {
+              "x-user-email": user.email,
+              "x-user-name": encodeHeader(user.name),
+              "x-device-key": user.device_key || "",
+            },
+          });
+          const data = await res.json();
+          if (data.success) setHistory(data.files || data.documents || []);
+        } catch { console.error("Không thể tải lịch sử file."); }
+        setLoadingHistory(false);
+      }, [user, config.filesUrl]);
+
+      useEffect(() => { fetchHistory(); }, [fetchHistory]);
+
+      const addFiles = useCallback((incoming) => {
+        const valid = Array.from(incoming).filter(isAllowedFile);
+        if (!valid.length) return alert(`Chỉ chấp nhận: ${config.allowTypes.join(", ")}`);
+        setFiles((prev) => [...prev, ...valid.map((f) => ({
+          id: Math.random().toString(36).slice(2),
+          file: f, name: f.name, size: f.size, type: f.type,
+        }))]);
+        setUploaded(false);
+        setUploadError(null);
+      }, [config]);
+
+      const removeFile = useCallback((id) => {
+        setFiles((prev) => prev.filter((f) => f.id !== id));
+        setUploaded(false);
+      }, []);
+
+      const submitUpload = useCallback(async () => {
+        if (!files.length || !user) return;
+        setUploading(true);
+        setUploadError(null);
+        try {
+          const formData = new FormData();
+          files.forEach(({ file }) => formData.append("files", file));
+          const res = await fetch(`${API_BASE}${config.uploadUrl}`, {
+            method: "POST",
+            headers: {
+              "x-user-email": user.email,
+              "x-user-name": encodeHeader(user.name),
+              "x-device-key": user.device_key || "",
+            },
+            body: formData,
+          });
+          const data = await res.json();
+          if (!res.ok || !data.success) throw new Error(data.message || "Upload thất bại.");
+          setUploadResult(data);
+          setFiles([]);
+          setUploaded(true);
+          await fetchHistory();
+        } catch (err) { setUploadError(err.message); }
+        setUploading(false);
+      }, [files, user, fetchHistory, config]);
+
+      const deleteFile = useCallback(async (file) => {
+        if (!user) return;
+        if (!window.confirm("Xác nhận xóa file này?")) return;
+        try {
+          await fetch(`${API_BASE}${config.deleteUrl(file)}`, {
+            method: "DELETE",
+            headers: { "x-user-email": user.email, "x-device-key": user.device_key || "" },
+          });
+          await fetchHistory();
+        } catch { alert("Xóa file thất bại."); }
+      }, [user, fetchHistory, config]);
+
+      return {
+        files, dragging, setDragging, uploading, uploaded, uploadError,
+        history, loadingHistory, deleteFile, addFiles, removeFile, submitUpload, uploadResult,
+      };
+    }
+
+    function UploadPage({ user, onLogout, config }) {
+      const [sidebarOpen, setSidebarOpen] = useState(false);
+      const {
+        files, dragging, setDragging, uploading, uploaded, uploadError,
+        history, loadingHistory, deleteFile, addFiles, removeFile, submitUpload, uploadResult,
+      } = useFileUpload(user, config);
+
+      const onDrop = (e) => {
+        e.preventDefault();
+        setDragging(false);
+        addFiles(e.dataTransfer.files);
+      };
+
+      return html`
+        <div class="screen upload-screen">
+          <header class="topbar">
+            <div class="brand-left">
+              <button class="menu-btn" type="button" onClick=${() => setSidebarOpen(!sidebarOpen)} aria-label="Mở menu"></button>
+              <div class="brand">
+                <svg width="22" height="22" viewBox="0 0 40 40" fill="none">
+                  <rect x="4" y="8" width="32" height="26" rx="3" stroke="#4F6CFF" stroke-width="2.5" />
+                  <path d="M4 14h32" stroke="#4F6CFF" stroke-width="2.5" />
+                  <rect x="10" y="20" width="6" height="6" rx="1" fill="#4F6CFF" opacity=".5" />
+                  <rect x="20" y="20" width="6" height="6" rx="1" fill="#4F6CFF" />
+                </svg>
+                <a class="brand-home-link" href="/app">TRANG CHỦ</a>
+              </div>
+            </div>
+            <div class="user-info">
+              <img src=${user.picture} alt=${user.name} class="avatar" />
+              <div class="user-meta">
+                <span class="user-name">${user.name}</span>
+                <span class="user-email">${user.email}</span>
+              </div>
+              <button class="logout-btn" onClick=${onLogout}>Đăng xuất</button>
+            </div>
+          </header>
+
+          <div class=${`sidebar-overlay ${sidebarOpen ? "show" : ""}`} onClick=${() => setSidebarOpen(false)}></div>
+
+          <aside class=${`sidebar ${sidebarOpen ? "open" : ""}`}>
+            <div class="sidebar-title">Chức năng</div>
+            <div class="mode-tabs">
+              <a class=${`mode-tab ${config.key === "calendar" ? "active" : ""}`} href="/calendar-upload">📅 Nạp lịch trình</a>
+              <a class=${`mode-tab ${config.key === "documents" ? "active" : ""}`} href="/documents-upload">📚 Nạp data chatbot</a>
+              <a class=${`mode-tab ${config.key === "firmware" ? "active" : ""}`} href="/documents-upload">⬆️ Cập nhật firmware mới</a>
+            </div>
+          </aside>
+
+          <div class="app-layout">
+            <main class="content-area">
+              <div class="main-content">
+                <div class="section-header">
+                  <h2>${config.title}</h2>
+                  <p>${config.description}</p>
+                  ${config.key === "documents" && user.device_key && html`
+                    <div class="device-pill">🔑 Mã Thiết bị: ${user.device_key}</div>
+                  `}
+                </div>
+
+                <div
+                  class=${`drop-zone ${dragging ? "dragging" : ""} ${files.length ? "has-files" : ""}`}
+                  onDragOver=${(e) => { e.preventDefault(); setDragging(true); }}
+                  onDragLeave=${() => setDragging(false)}
+                  onDrop=${onDrop}
+                  onClick=${() => document.getElementById("file-input").click()}
+                >
+                  <input
+                    id="file-input" type="file" multiple
+                    accept=${config.allowTypes.join(",")}
+                    style="display:none"
+                    onChange=${(e) => { addFiles(e.target.files); e.target.value = ""; }}
+                  />
+                  <div class="drop-icon">${dragging ? "📂" : "📁"}</div>
+                  <p class="drop-primary">${dragging ? "Thả file vào đây" : "Kéo thả file hoặc nhấn để chọn"}</p>
+                  <p class="drop-secondary">${config.dropHint}</p>
+                </div>
+
+                ${files.length > 0 && html`
+                  <div class="file-list">
+                    ${files.map((f) => html`
+                      <div class="file-item" key=${f.id}>
+                        <span class="file-icon">${fileIcon(f.name)}</span>
+                        <div class="file-details">
+                          <span class="file-name">${f.name}</span>
+                          <span class="file-size">${formatBytes(f.size)}</span>
+                        </div>
+                        <button class="remove-btn" onClick=${(e) => { e.stopPropagation(); removeFile(f.id); }}>✕</button>
+                      </div>
+                    `)}
+                  </div>
+                `}
+
+                ${uploadError && html`<div class="error-msg">⚠ ${uploadError}</div>`}
+
+                ${uploaded && uploadResult && html`
+                  <div class="success-banner">
+                    <div class="success-icon">✓</div>
+                    <div>
+                      <div class="success-title">${config.successTitle}</div>
+                      <div class="success-sub">${config.successSub(uploadResult)}</div>
+                    </div>
+                  </div>
+                `}
+
+                ${files.length > 0 && html`
+                  <button class="upload-btn" onClick=${submitUpload} disabled=${uploading}>
+                    ${uploading
+                      ? html`<span class="spinner"></span> ${config.uploadingText}`
+                      : `⬆ ${config.uploadText} (${files.length} file)`
+                    }
+                  </button>
+                `}
+
+                <div class="history-section">
+                  <h3 class="history-title">${config.historyTitle}</h3>
+                  ${loadingHistory
+                    ? html`<p class="history-empty">Đang tải danh sách file...</p>`
+                    : history.length === 0
+                      ? html`<p class="history-empty">${config.emptyText}</p>`
+                      : html`
+                        <div class="file-list">
+                          ${history.map((f) => html`
+                            <div class="file-item" key=${f.id || f.filename}>
+                              <span class="file-icon">${fileIcon(f.originalName || f.filename)}</span>
+                              <div class="file-details">
+                                <span class="file-name">${f.originalName || f.filename}</span>
+                                <span class="file-size">
+                                  ${f.size ? formatBytes(f.size) + " · " : ""}
+                                  ${f.uploadedAt
+                                    ? new Date(f.uploadedAt).toLocaleString("vi-VN")
+                                    : f.uploaded_at
+                                      ? new Date(f.uploaded_at).toLocaleString("vi-VN")
+                                      : ""}
+                                </span>
+                                ${f.status && html`
+                                  <span class=${`status-pill status-${f.status}`}>
+                                    ${f.status}${f.total_chunks ? ` · ${f.total_chunks} chunk` : ""}
+                                  </span>
+                                `}
+                              </div>
+                              <button class="remove-btn" onClick=${(e) => { e.stopPropagation(); deleteFile(f); }}>✕</button>
+                            </div>
+                          `)}
+                        </div>
+                      `
+                  }
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      `;
+    }
+
+    function App() {
+      const [user, setUser] = useState(null);
+
+      useEffect(() => {
+        fetch("/api/me")
+          .then(r => r.json())
+          .then(data => {
+            if (!data.logged_in) { window.location.href = "/"; return; }
+            setUser({
+              name: data.name,
+              email: data.email,
+              picture: data.picture,
+              device_key: data.device_key || data.device_id || ""
+            });
+          })
+          .catch(err => console.error(err));
+      }, []);
+
+      const logout = () => { window.location.href = "/logout"; };
+
+      if (!user) return html`
+        <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:600">
+          Loading...
+        </div>
+      `;
+
+      return html`<${UploadPage} user=${user} onLogout=${logout} config=${PAGE_CONFIG} />`;
+    }
+
+    render(html`<${App} />`, document.getElementById("root"));
+  </script>
+</body>
+</html>

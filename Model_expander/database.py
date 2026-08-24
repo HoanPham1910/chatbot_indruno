@@ -17,8 +17,9 @@ class DeviceKeyAlreadyUsed(Exception):
 
 
 def get_db_connection():
-    return psycopg2.connect(**DB_CONFIG)
-
+    conn = psycopg2.connect(**DB_CONFIG)
+    conn.set_client_encoding("UTF8")
+    return conn
 
 def is_device_key_used(device_key):
     """
@@ -220,15 +221,11 @@ def claim_device_key():
         if conn:
             conn.close()
 
-def release_device_key(device_key):
+def claim_device_key():
     """
-    Gỡ liên kết device_key khỏi server.
-    - device_keys: trả key về trạng thái chưa dùng
-    - user_ai: xóa device_key khỏi user đang giữ key đó
+    ESP lấy 1 key chưa được gắn Gmail.
+    Không đổi claimed ở đây.
     """
-
-    if not device_key:
-        return False
 
     conn = None
     cur = None
@@ -237,27 +234,24 @@ def release_device_key(device_key):
         conn = get_db_connection()
         cur = conn.cursor()
 
-        # Xóa device_key khỏi user_ai trước
         cur.execute("""
-            UPDATE user_ai
-            SET device_key = NULL,
-                status = 'no'
-            WHERE device_key = %s
-        """, (device_key,))
+            SELECT device_key
+            FROM device_keys
+            WHERE gmail IS NULL
+            ORDER BY device_key
+            LIMIT 1
+        """)
 
-        # Trả key về trạng thái chưa claimed
-        cur.execute("""
-            UPDATE device_keys
-            SET gmail = NULL,
-                claimed = 'no'
-            WHERE device_key = %s
-        """, (device_key,))
+        row = cur.fetchone()
 
-        affected = cur.rowcount
+        if not row:
+            return None
+
+        device_key = row[0]
 
         conn.commit()
 
-        return affected > 0
+        return device_key
 
     except Exception:
         if conn:
@@ -288,7 +282,6 @@ def check_device_key_valid_for_login(device_key):
             SELECT gmail
             FROM device_keys
             WHERE device_key = %s
-              AND claimed = 'yes'
             LIMIT 1
         """, (device_key,))
 
@@ -443,3 +436,38 @@ def get_user_device_key_status(email):
             cur.close()
         if conn:
             conn.close()
+
+def release_device_key(device_key):
+
+    conn = get_db_connection()
+    cur = conn.cursor()
+
+    try:
+
+        cur.execute("""
+            UPDATE device_keys
+            SET
+                gmail = NULL,
+                claimed = 'no'
+            WHERE device_key = %s
+        """, (device_key,))
+
+        cur.execute("""
+            UPDATE user_ai
+            SET
+                device_key = NULL,
+                status = 'no'
+            WHERE device_key = %s
+        """, (device_key,))
+
+        conn.commit()
+
+        return True
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        cur.close()
+        conn.close()

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quản lý thiết bị</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f0f2f5;
+      color: #1a1a2e;
+    }
+
+    /* ── Topbar ── */
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+      height: 56px;
+      background: #1a1a2e;
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 20px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.35);
+    }
+    .brand-left { display: flex; align-items: center; gap: 12px; }
+    .menu-btn {
+      width: 32px; height: 32px; border: none; background: transparent;
+      cursor: pointer; position: relative; flex-shrink: 0;
+    }
+    .menu-btn::before, .menu-btn::after, .menu-btn span {
+      content: "";
+      display: block;
+      width: 22px; height: 2px;
+      background: #e2e8f0;
+      border-radius: 2px;
+      position: absolute; left: 5px;
+    }
+    .menu-btn::before { top: 9px; }
+    .menu-btn span    { top: 15px; }
+    .menu-btn::after  { top: 21px; }
+    .brand { font-size: 15px; font-weight: 700; letter-spacing: .5px; color: #e2e8f0; }
+    .brand-home-link { color: inherit; text-decoration: none; }
+    .user-info { display: flex; align-items: center; gap: 14px; }
+    .user-name  { font-size: 13px; color: #94a3b8; }
+    .logout-btn {
+      font-size: 13px; color: #f87171; text-decoration: none;
+      padding: 5px 12px; border: 1px solid #f87171; border-radius: 6px;
+      transition: background .2s, color .2s;
+    }
+    .logout-btn:hover { background: #f87171; color: #fff; }
+
+    /* ── Sidebar overlay ── */
+    .sidebar-overlay {
+      display: none; position: fixed; inset: 0; z-index: 150;
+      background: rgba(0,0,0,.45);
+    }
+    .sidebar-overlay.show { display: block; }
+
+    /* ── Sidebar ── */
+    .sidebar {
+      position: fixed; top: 0; left: -260px; bottom: 0; width: 260px; z-index: 200;
+      background: #1a1a2e;
+      transition: left .28s ease;
+      padding-top: 70px;
+      box-shadow: 2px 0 16px rgba(0,0,0,.4);
+    }
+    .sidebar.open { left: 0; }
+    .sidebar-title {
+      font-size: 11px; font-weight: 700; letter-spacing: 1px;
+      text-transform: uppercase; color: #475569;
+      padding: 0 20px 12px;
+    }
+    .mode-tabs { display: flex; flex-direction: column; gap: 4px; padding: 0 12px; }
+    .mode-tab {
+      display: block; padding: 10px 14px; border-radius: 8px;
+      font-size: 14px; color: #94a3b8;
+      text-decoration: none; transition: background .2s, color .2s;
+    }
+    .mode-tab:hover  { background: rgba(255,255,255,.06); color: #e2e8f0; }
+    .mode-tab.active { background: rgba(99,102,241,.18); color: #818cf8; font-weight: 600; }
+
+    /* ── Content ── */
+    .content-area {
+      margin-top: 56px;
+      padding: 28px 20px;
+      min-height: calc(100vh - 56px);
+    }
+    .main-content { max-width: 960px; margin: 0 auto; }
+
+    .section-header { margin-bottom: 22px; }
+    .section-header h2 { font-size: 22px; font-weight: 700; color: #1e293b; }
+    .section-header p  { font-size: 14px; color: #64748b; margin-top: 4px; }
+
+    /* ── Stats grid ── */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 640px) { .stats-grid { grid-template-columns: repeat(2, 1fr); } }
+    .stat-card {
+      background: #fff;
+      border-radius: 12px;
+      padding: 18px 20px;
+      box-shadow: 0 1px 6px rgba(0,0,0,.07);
+      border-left: 4px solid #6366f1;
+    }
+    .stat-card.online  { border-left-color: #22c55e; }
+    .stat-card.offline { border-left-color: #f87171; }
+    .stat-card span { font-size: 12px; color: #64748b; font-weight: 500; }
+    .stat-card h1   { font-size: 32px; font-weight: 800; color: #1e293b; margin-top: 4px; }
+
+    /* ── Card ── */
+    .home-card {
+      background: #fff;
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: 0 2px 12px rgba(0,0,0,.07);
+    }
+
+    /* ── Toolbar ── */
+    .table-toolbar {
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 10px;
+      margin-bottom: 14px;
+    }
+    .table-title { font-size: 15px; font-weight: 700; color: #1e293b; }
+    .toolbar-right { display: flex; align-items: center; gap: 10px; }
+
+    /* ── Filter tabs ── */
+    .filter-tabs {
+      display: flex;
+      background: #f1f5f9; border-radius: 8px; padding: 3px; gap: 3px;
+    }
+    .filter-tab {
+      padding: 6px 12px; border: none; border-radius: 6px;
+      font-size: 12px; font-weight: 500; color: #64748b;
+      background: transparent; cursor: pointer;
+      transition: background .2s, color .2s;
+    }
+    .filter-tab.active { background: #fff; color: #4f46e5; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+
+    /* ── Refresh btn ── */
+    .refresh-btn {
+      border: none; background: #f1f5f9; border-radius: 8px;
+      width: 34px; height: 34px; font-size: 16px;
+      cursor: pointer; transition: background .2s;
+    }
+    .refresh-btn:hover { background: #e2e8f0; }
+
+    /* ── Search bar ── */
+    .search-bar-wrap {
+      position: relative; display: flex; align-items: center;
+      margin-bottom: 14px;
+    }
+    .search-icon {
+      position: absolute; left: 11px; font-size: 14px; pointer-events: none;
+    }
+    .search-input {
+      width: 100%; padding: 9px 36px 9px 34px;
+      border: 1.5px solid #e2e8f0; border-radius: 8px;
+      font-size: 14px; color: #1e293b; background: #f8fafc;
+      outline: none; transition: border-color .2s;
+    }
+    .search-input:focus { border-color: #6366f1; background: #fff; }
+    .search-clear {
+      position: absolute; right: 10px;
+      border: none; background: transparent;
+      color: #94a3b8; font-size: 14px; cursor: pointer; line-height: 1;
+    }
+    .search-clear:hover { color: #475569; }
+
+    /* ── Error msg ── */
+    .error-msg {
+      padding: 10px 14px; border-radius: 8px; margin-top: 14px;
+      font-size: 13px; font-weight: 500;
+      background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa;
+    }
+
+    /* ── Table ── */
+    .table-scroll { overflow-x: auto; }
+    .device-table {
+      width: 100%; border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    .device-table th {
+      text-align: left; padding: 10px 12px;
+      font-size: 11px; font-weight: 700; letter-spacing: .5px;
+      text-transform: uppercase; color: #64748b;
+      border-bottom: 2px solid #f1f5f9;
+      white-space: nowrap;
+    }
+    .device-table td {
+      padding: 11px 12px;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: middle;
+    }
+    .device-table tbody tr:hover { background: #fafafa; }
+    .cell-muted { color: #64748b; font-size: 13px; }
+
+    .device-key-pill {
+      display: inline-block; padding: 3px 8px;
+      background: #ede9fe; color: #6d28d9;
+      border-radius: 6px; font-size: 12px; font-weight: 600;
+      font-family: monospace;
+    }
+    .fw-pill {
+      display: inline-block; padding: 3px 8px;
+      background: #f0fdf4; color: #166534;
+      border-radius: 6px; font-size: 12px; font-weight: 600;
+    }
+    .status-online  { color: #16a34a; font-weight: 600; font-size: 13px; }
+    .status-offline { color: #dc2626; font-weight: 600; font-size: 13px; }
+
+    /* ── Loading / empty ── */
+    .table-loading {
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 40px 0; color: #64748b; font-size: 14px;
+    }
+    .table-empty {
+      text-align: center; padding: 40px 0;
+      color: #94a3b8; font-size: 14px;
+    }
+
+    /* ── Spinner ── */
+    .spinner {
+      display: inline-block;
+      width: 20px; height: 20px;
+      border: 2px solid #c7d2fe;
+      border-top-color: #4f6cff;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="module">
+    import { createElement as h, useState, useEffect, Fragment } from "https://esm.sh/react@18";
+    import { createRoot } from "https://esm.sh/react-dom@18/client";
+
+    // ─── Sidebar ────────────────────────────────────────────────
+    function Sidebar({ open, onClose }) {
+      return h(Fragment, null,
+        h("div", { className: `sidebar-overlay ${open ? "show" : ""}`, onClick: onClose }),
+        h("aside", { className: `sidebar ${open ? "open" : ""}` },
+          h("div", { className: "sidebar-title" }, "Quản trị hệ thống"),
+          h("div", { className: "mode-tabs" },
+            h("a", { className: "mode-tab", href: "/admin" }, "⬆️ Nạp Firmware"),
+            h("a", { className: "mode-tab active", href: "/admin/device" }, "📊 Quản lý thiết bị")
+          )
+        )
+      );
+    }
+
+    // ─── Topbar ─────────────────────────────────────────────────
+    function Topbar({ sidebarOpen, setSidebarOpen }) {
+      return h("header", { className: "topbar" },
+        h("div", { className: "brand-left" },
+          h("button", { className: "menu-btn", onClick: () => setSidebarOpen(!sidebarOpen) },
+            h("span", null)
+          ),
+          h("div", { className: "brand" },
+            h("a", { href: "/admin", className: "brand-home-link" }, "ADMIN PANEL")
+          )
+        ),
+        h("div", { className: "user-info" },
+          h("div", { className: "user-meta" },
+            h("span", { className: "user-name" }, "Admin")
+          ),
+          h("a", { href: "/admin/logout", className: "logout-btn" }, "Đăng xuất")
+        )
+      );
+    }
+
+    // ─── StatsGrid ──────────────────────────────────────────────
+    function StatsGrid({ devices }) {
+      const total   = devices.length;
+      const online  = devices.filter(d => d.online).length;
+      const offline = total - online;
+      const users   = new Set(devices.map(d => d.email)).size;
+
+      return h("div", { className: "stats-grid" },
+        h("div", { className: "stat-card" },
+          h("span", null, "Tổng thiết bị"), h("h1", null, total)
+        ),
+        h("div", { className: "stat-card online" },
+          h("span", null, "Online"), h("h1", null, online)
+        ),
+        h("div", { className: "stat-card offline" },
+          h("span", null, "Offline"), h("h1", null, offline)
+        ),
+        h("div", { className: "stat-card" },
+          h("span", null, "Tổng User"), h("h1", null, users)
+        )
+      );
+    }
+
+    // ─── SearchBar ──────────────────────────────────────────────
+    function SearchBar({ value, onChange }) {
+      return h("div", { className: "search-bar-wrap" },
+        h("span", { className: "search-icon" }, "🔍"),
+        h("input", {
+          className: "search-input",
+          type: "text",
+          placeholder: "Tìm theo Device ID, tên, email...",
+          value,
+          onChange: e => onChange(e.target.value)
+        }),
+        value && h("button", { className: "search-clear", onClick: () => onChange("") }, "✕")
+      );
+    }
+
+    // ─── DeviceTable ────────────────────────────────────────────
+    function DeviceTable({ devices, loading }) {
+      if (loading) {
+        return h("div", { className: "table-loading" },
+          h("span", { className: "spinner" }),
+          h("span", null, "Đang tải dữ liệu...")
+        );
+      }
+      if (devices.length === 0) {
+        return h("div", { className: "table-empty" }, "Không tìm thấy thiết bị nào.");
+      }
+      return h("div", { className: "table-scroll" },
+        h("table", { className: "device-table" },
+          h("thead", null,
+            h("tr", null,
+              h("th", null, "Device ID"),
+              h("th", null, "Tên thiết bị"),
+              h("th", null, "Email"),
+              h("th", null, "Firmware"),
+              h("th", null, "Trạng thái"),
+              h("th", null, "Last Seen")
+            )
+          ),
+          h("tbody", null,
+            devices.map(item =>
+              h("tr", { key: item.device_key },
+                h("td", null, h("span", { className: "device-key-pill" }, item.device_key)),
+                h("td", null, item.device_name),
+                h("td", { className: "cell-muted" }, item.email),
+                h("td", null, h("span", { className: "fw-pill" }, item.firmware_version)),
+                h("td", null,
+                  h("span", { className: item.online ? "status-online" : "status-offline" },
+                    item.online ? "● Online" : "● Offline"
+                  )
+                ),
+                h("td", { className: "cell-muted" }, item.last_seen)
+              )
+            )
+          )
+        )
+      );
+    }
+
+    // ─── App ────────────────────────────────────────────────────
+    function App() {
+      const [sidebarOpen, setSidebarOpen] = useState(false);
+      const [devices, setDevices]         = useState([]);
+      const [loading, setLoading]         = useState(true);
+      const [error, setError]             = useState("");
+      const [search, setSearch]           = useState("");
+      const [filterStatus, setFilterStatus] = useState("all");
+
+      const fetchDevices = () => {
+        setLoading(true); setError("");
+        fetch("/api/admin/devices")
+          .then(r => {
+            if (r.status === 401) { window.location.href = "/admin"; return null; }
+            return r.json();
+          })
+          .then(data => {
+            if (!data) return;
+            if (!data.success) { setError(data.message || "Lỗi khi tải danh sách thiết bị"); return; }
+            setDevices(data.devices || []);
+          })
+          .catch(() => setError("Không thể kết nối đến server"))
+          .finally(() => setLoading(false));
+      };
+
+      useEffect(() => {
+        fetchDevices();
+        const timer = setInterval(fetchDevices, 10000);
+        return () => clearInterval(timer);
+      }, []);
+
+      const filtered = devices.filter(d => {
+        const q = search.toLowerCase();
+        const matchSearch = !q
+          || d.device_key.toLowerCase().includes(q)
+          || d.device_name.toLowerCase().includes(q)
+          || d.email.toLowerCase().includes(q);
+        const matchStatus =
+          filterStatus === "all"
+          || (filterStatus === "online"  && d.online)
+          || (filterStatus === "offline" && !d.online);
+        return matchSearch && matchStatus;
+      });
+
+      const FILTERS = [
+        { key: "all",     label: "Tất cả" },
+        { key: "online",  label: "Online"  },
+        { key: "offline", label: "Offline" },
+      ];
+
+      return h("div", { className: "screen home-screen" },
+        h(Topbar, { sidebarOpen, setSidebarOpen }),
+        h(Sidebar, { open: sidebarOpen, onClose: () => setSidebarOpen(false) }),
+
+        h("main", { className: "content-area" },
+          h("div", { className: "main-content" },
+
+            h("div", { className: "section-header" },
+              h("h2", null, "Quản lý thiết bị"),
+              h("p",  null, "Theo dõi trạng thái các thiết bị chatbot")
+            ),
+
+            h(StatsGrid, { devices }),
+
+            h("div", { className: "home-card" },
+
+              h("div", { className: "table-toolbar" },
+                h("div", { className: "table-title" }, "Danh sách thiết bị"),
+                h("div", { className: "toolbar-right" },
+                  h("div", { className: "filter-tabs" },
+                    FILTERS.map(f =>
+                      h("button", {
+                        key: f.key,
+                        className: `filter-tab ${filterStatus === f.key ? "active" : ""}`,
+                        onClick: () => setFilterStatus(f.key)
+                      }, f.label)
+                    )
+                  ),
+                  h("button", { className: "refresh-btn", onClick: fetchDevices, title: "Làm mới" }, "🔄")
+                )
+              ),
+
+              h(SearchBar, { value: search, onChange: setSearch }),
+
+              error && h("div", { className: "error-msg" }, error),
+
+              h(DeviceTable, { devices: filtered, loading })
+            )
+          )
+        )
+      );
+    }
+
+    createRoot(document.getElementById("root")).render(h(App));
+  </script>
+</body>
+</html>

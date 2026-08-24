@@ -9,8 +9,5 @@ requests
 tuyapy
 vieneu
 colorama
-gevent gevent-websocket
+#gevent gevent-websocket
 psycopg2
-
-Indruino2026
-indruino@123

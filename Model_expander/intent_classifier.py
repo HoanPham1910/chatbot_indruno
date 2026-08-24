@@ -59,15 +59,23 @@ LIGHT_PATTERNS = [
 CREATE_CALENDAR_PATTERNS = [
     # Đặt / thêm / tạo lịch
     r"\b(đặt|thêm|tạo|lên|thêm vào)\s*(lịch|cuộc hẹn|sự kiện|meeting|họp|nhắc|reminder)",
-    r"\b(nhắc\s*tôi|remind\s*me)\b",
+    r"\b(đặt|thêm|tạo|lên).{0,10}(lịch|cuộc hẹn|sự kiện|meeting|họp)",  # từ xen giữa
+
+    # nhắc - mở rộng đủ dạng
+    r"\bnhắc\s*(tôi|mình|em|anh|cho tôi|cho mình|cho em)\b",
+    r"\b(remind\s*me|nhắc nhở)\b",
+
+    # Ghi lịch / đặt hẹn
+    r"\b(ghi\s*lịch|đặt\s*hẹn|add\s*event|lên\s*lịch)\b",
+
+    # English
     r"\b(schedule|book|set)\s*(a\s*)?(meeting|event|appointment|reminder)\b",
-    # "lịch + động từ hành động" – ví dụ: "lịch họp lúc 3 giờ"
-    r"\blịch\s+\w+\s+(lúc|vào|lúc vào|lúc lúc)\b",
-    # Động từ rõ ràng
-    r"\b(đặt\s+hẹn|ghi\s+lịch|add\s+event)\b",
+
+    # "lịch + từ + lúc/vào" – ví dụ: "lịch họp lúc 3 giờ"
+    r"\blịch\s+\w+\s+(lúc|vào)\b",
 ]
 
-INTENTS = ["giao_tiep", "on_off_den", "tao_lich"]
+INTENTS = ["giao_tiep", "on_off_den", "tao_lich", "hoi_tai_lieu"]
 
 
 def classify_intent(text: str) -> str:
@@ -82,8 +90,6 @@ def classify_intent(text: str) -> str:
             return "tao_lich"
 
     return "giao_tiep"
-
-
 def parse_light_command(text):
 
     t = normalize_text(text)
@@ -99,6 +105,9 @@ def is_calendar_create_intent(text: str) -> bool:
     return classify_intent(text) == "tao_lich"
 
 def is_calendar_query_intent(text: str) -> bool:
+    if is_document_query_intent(text):
+        return False
+
     t = text.lower().strip()
 
     keywords = [
@@ -126,6 +135,40 @@ def is_calendar_query_intent(text: str) -> bool:
 
     return any(k in t for k in keywords)
 
-
 def need_calendar_user(text: str) -> bool:
     return is_calendar_create_intent(text) or is_calendar_query_intent(text)
+
+
+# ── Data ben ngoai ─────────────────────────────────────────────
+
+def is_smalltalk(text: str) -> bool:
+    """
+    Các câu nói chuyện xã giao thì không cần tìm trong tài liệu.
+    """
+    t = normalize_text(text)
+
+    smalltalk_patterns = [
+        r"^(xin chào|chào|hello|hi|alo|ê|hey)\b",
+        r"^(cảm ơn|thank you|thanks)\b",
+        r"^(bạn là ai|mày là ai)\b",
+        r"^(bạn khỏe không|khỏe không)\b",
+        r"^(oke|ok|ừ|ừm|uh|ờ)$",
+    ]
+
+    return any(re.search(p, t) for p in smalltalk_patterns)
+
+
+# def is_document_query_intent(text: str) -> bool:
+#     """
+#     Chỉ nhận khi user nói rõ về tài liệu.
+#     Còn hỏi tự nhiên sẽ xử lý ở app.py bằng fallback search.
+#     """
+#     t = normalize_text(text)
+
+#     patterns = [
+#         r"\b(tài liệu|file|pdf|data|dữ liệu|nội dung)\b",
+#         r"\b(theo tài liệu|theo file|theo pdf|trong file|trong pdf)\b",
+#         r"\b(tài liệu đã nạp|data đã nạp|kho dữ liệu|knowledge base)\b",
+#     ]
+
+#     return any(re.search(p, t) for p in patterns)
